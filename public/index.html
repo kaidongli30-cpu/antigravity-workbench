@@ -52,8 +52,12 @@
             <div class="input-line">
               <button class="icon" data-action="attach" aria-label="添加文件或截图" title="添加文件或截图" data-icon="plus"></button>
               <label class="sr-only" for="prompt">消息</label><textarea id="prompt" rows="1" aria-describedby="send-hint" placeholder="输入消息…" spellcheck="false" autofocus></textarea>
+              <button type="button" class="icon" id="dictation" aria-pressed="false" aria-label="开始中文听写" title="开始中文听写" data-icon="mic"></button>
               <span class="send-actions"><button type="button" class="text-button" id="queue-send" data-action="queue-send" title="等当前回复结束再发送（Ctrl+Enter）" hidden>排队</button><button class="icon stop" id="stop" data-action="stop" aria-label="停止生成" title="停止生成" data-icon="stop" hidden></button><button class="send" id="send" data-action="send" aria-label="发送消息" title="发送消息" data-icon="up" disabled></button></span>
             </div>
+          </div>
+          <div class="dictation-info"><span id="dictation-status" role="status"></span>
+            <span id="dictation-consent" hidden><button type="button" class="text-button" id="dictation-start">开始听写</button><button type="button" class="text-button" id="dictation-dismiss">取消</button></span>
           </div>
           <div class="compose-toolbar">
             <span id="activity"></span>

@@ -17,6 +17,7 @@ const icons = {
   brand: 'M3 4h18v14H3zM8 21h8m-4-3v3M6 8l3 3-3 3m6-1h5',
   folder: 'M3 7V5h6l2 2h10v12H3z', 'folder-plus': 'M3 7V5h6l2 2h10v12H3zM9 13h6m-3-3v6',
   plus: 'M12 5v14M5 12h14', close: 'm6 6 12 12M18 6 6 18',
+  mic: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6',
   account: 'M20 21v-2a8 6 0 0 0-16 0v2m12-14a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   search: 'M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   chat: 'M4 4h16v12H9l-5 4z', file: 'M5 3h9l5 5v13H5zM14 3v6h5',
@@ -166,6 +167,7 @@ function select(repoKey, threadKey = '', close = true) {
   restoreOnLoad = null;
   if (close) showDrawer();
   if (repoKey === repoId && threadKey === threadId) { rememberSelection(); return; }
+  resetDictation();
   clearQueries();
   epochs.selection++;
   const repoChanged = repoId !== repoKey;
@@ -914,10 +916,113 @@ function shortcut(prefix) {
   }
   draft().text = area.value; fitPrompt(); updateControls(); suggestInput();
 }
+// A recognizer belongs to one editing session. Chrome may deliver results after abort().
+function bindDictation() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const field = $('prompt'), mic = $('dictation'), status = $('dictation-status'), consent = $('dictation-consent');
+  let current = null, informed = false, listening = false, stopping = false;
+  function show(message, active = false) {
+    status.textContent = message;
+    mic.setAttribute('aria-pressed', String(active));
+    mic.title = mic.ariaLabel = active ? '停止听写' : '开始中文听写';
+  }
+  function reset(message = '') {
+    const previous = current;
+    current = null;
+    stopping = false;
+    consent.hidden = true;
+    show(message);
+    if (previous) { try { previous.abort(); } catch { /* Already ended. */ } }
+  }
+  function start() {
+    consent.hidden = true;
+    if (current) return;
+    if (locks.has(draft()) || locks.has('command:' + draftKey())) { show('草稿正在提交，请稍后开始听写。'); return; }
+    const owner = draft();
+    let recognition;
+    try {
+      recognition = new Recognition();
+      current = recognition;
+      recognition.lang = 'zh-CN';
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      listening = false;
+      stopping = false;
+      let nextFinal = 0, heard = false;
+      const valid = () => current === recognition && draft() === owner;
+      recognition.onstart = () => {
+        if (!valid() || stopping) return;
+        listening = true;
+        show('正在听写中文，点麦克风停止。', true);
+      };
+      recognition.onresult = event => {
+        if (!valid()) return;
+        let text = '';
+        for (let i = Math.max(nextFinal, event.resultIndex); i < event.results.length; i++) {
+          const result = event.results[i];
+          if (!result.isFinal) break;
+          nextFinal = i + 1;
+          text += result[0].transcript;
+        }
+        if (!text) return;
+        heard = true;
+        field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      recognition.onerror = event => {
+        if (!valid()) return;
+        current = null;
+        const messages = {
+          'not-allowed':'麦克风权限未获准。请在浏览器地址栏的站点设置中允许麦克风，再重试。',
+          'service-not-allowed':'浏览器不允许使用语音识别服务，请检查浏览器设置。',
+          'audio-capture':'未能使用麦克风，请检查输入设备和系统麦克风权限。',
+          'network':'无法连接浏览器的语音识别服务。请检查网络后重试。',
+          'no-speech':'没有听清语音，点麦克风可以重试。',
+          'aborted':'听写已取消。',
+          'language-not-supported':'浏览器的语音服务不支持中文听写。'
+        };
+        show(messages[event.error] || '听写失败，请重新开始或使用键盘输入。');
+      };
+      recognition.onend = () => {
+        if (!valid()) return;
+        current = null;
+        show(heard ? '听写已停止，文字可继续编辑。' : '听写已停止，未收到转写文字。');
+      };
+      show('正在启动听写，请按浏览器提示允许麦克风。', true);
+      field.focus();
+      recognition.start();
+    } catch (e) {
+      current = null;
+      show(e.name === 'NotAllowedError' ? '麦克风权限未获准，请检查浏览器站点设置。' : '无法启动听写，请检查麦克风和浏览器权限。');
+    }
+  }
+  function toggle() {
+    if (current) {
+      if (!listening) { reset('已取消启动听写。'); return; }
+      if (stopping) { reset('听写已停止。'); return; }
+      stopping = true;
+      show('正在接收最后一句，再点麦克风可取消等待。', true);
+      try { current.stop(); } catch { reset('听写已停止。'); }
+      return;
+    }
+    if (!window.isSecureContext) { show('请通过 localhost 或 HTTPS 打开工作台后使用麦克风。'); return; }
+    if (!Recognition) { show('此浏览器不支持语音听写，可以使用 Chrome 或继续键盘输入。'); return; }
+    if (!consent.hidden) { reset(); return; }
+    if (informed) { start(); return; }
+    show('浏览器可能将麦克风音频发送给其语音识别服务。转写文字会填入当前草稿。');
+    consent.hidden = false;
+  }
+  mic.onclick = toggle;
+  $('dictation-start').onclick = () => { informed = true; start(); };
+  $('dictation-dismiss').onclick = () => { reset(); field.focus(); };
+  window.addEventListener('pagehide', () => reset());
+  return reset;
+}
+const resetDictation = bindDictation();
 $('prompt').oninput = () => { restoreOnLoad = null; draft().text = $('prompt').value; fitPrompt(); updateControls(); suggestInput(); };
 $('prompt').onclick = suggestInput;
 let composing = false;
-$('prompt').addEventListener('compositionstart',() => { composing = true; hideSuggestions(); });
+$('prompt').addEventListener('compositionstart',() => { resetDictation(); composing = true; hideSuggestions(); });
 $('prompt').addEventListener('compositionend',() => { composing = false; suggestInput(); });
 $('prompt').onkeydown = e => {
   if (composing || e.isComposing || e.keyCode === 229 || e.repeat && e.key === 'Enter') return;
@@ -950,6 +1055,7 @@ $('composer').ondrop = e => {
   if (e.dataTransfer.files.length !== imgs.length) toast(repoId ? '请用「添加文件」引用本地文件。' : '请先打开项目，再引用本地文件。');
 };
 async function sendMessage(delivery='steer') {
+  resetDictation();
   const owner = repoId, key = draftKey(), d = draft(), model = effectiveModel();
   let id = threadId;
   const command = !d.annotations.length && pageCommand(d.text);
@@ -1276,6 +1382,7 @@ const commandContext={
   async restorePrompt(payload,{send=false}={}) {
     const id=threadId;await loadThread();
     if(!id||threadId!==id||thread?.id!==id)throw Error('已切换会话，请在新分支里继续');
+    resetDictation();
     const d=draft();d.text=payload.text||'';d.files=[...(payload.files||[])];d.images=[...(payload.images||[])];
     $('prompt').value=d.text;renderChips();fitPrompt();updateControls();$('prompt').focus();
     if(send){if($('send').disabled)throw Error('草稿已保留，请检查会话状态后发送');await sendMessage();}
