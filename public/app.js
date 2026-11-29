@@ -74,10 +74,10 @@ async function api(route, payload) {
 const saved = key => { try { return localStorage.getItem('agy.ui.' + key); } catch { return null; } };
 function save(key, value) { try { localStorage.setItem('agy.ui.' + key, value); } catch {} }
 const systemScheme = matchMedia('(prefers-color-scheme: dark)');
-const appearances = {default:'跟随系统',light:'浅色',dark:'深色'};
+const appearances = {default:'跟随系统',light:'浅色',dark:'深色','rinne-light':'凛祢·午后','rinne-dark':'凛祢·夜晚'};
 function theme(choice) {
   document.documentElement.dataset.appearance = choice;
-  const name = choice === 'default' ? (systemScheme.matches ? 'dark' : 'light') : choice;
+  const name = choice === 'default' ? (systemScheme.matches ? 'dark' : 'light') : choice.replace(/^rinne-/, '');
   document.documentElement.dataset.theme = name;
   const button = $('theme-button');
   button.replaceChildren(glyph(name === 'dark' ? 'moon' : 'sun'));

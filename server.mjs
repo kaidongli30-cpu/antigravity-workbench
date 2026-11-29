@@ -75,7 +75,7 @@ const vendor={
   'xterm.js':'@xterm/xterm/lib/xterm.js','xterm.css':'@xterm/xterm/css/xterm.css',
   'addon-fit.js':'@xterm/addon-fit/lib/addon-fit.js',
 };
-const staticFiles=new Set(['index.html','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js']);
+const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js']);
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml'};
 for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js']) staticFiles.add(file);
 function json(res,code,data) {
