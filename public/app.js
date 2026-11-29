@@ -454,23 +454,35 @@ $('mode').onchange = () => {
   else run(() => configure({mode}));
 };
 
-// Resolve CLI plan links before the sanitizer removes local file URLs.
-DOMPurify.addHook('beforeSanitizeAttributes',node => {
-  if (node.nodeName !== 'A' || !thread?.sessionId) return;
-  const href = node.getAttribute('href') || '';
-  if (!/^file:\/\/\//i.test(href)) return;
+function sessionArtifactHref(href) {
+  if (!thread?.sessionId || !/^file:\/\/\//i.test(href)) return;
   try {
     const url = new URL(href);
     if (url.hostname || /%2f|%5c/i.test(url.pathname)) return;
     const path = decodeURIComponent(url.pathname);
     const match = /^\/[a-z]:\/(?:[^/]+\/)*\.gemini\/antigravity-cli\/brain\/([a-f\d-]{36})\/([\p{L}\p{N} _.-]+\.md)$/iu.exec(path);
     if (match && match[1].toLowerCase() === thread.sessionId.toLowerCase()) {
-      node.setAttribute('href','/api/artifact?' + new URLSearchParams({id:thread.id,file:match[2]}));
+      return '/api/artifact?' + new URLSearchParams({id:thread.id,file:match[2]});
     }
-  } catch { /* Unrecognized local links are handled by DOMPurify. */ }
+  } catch { /* Invalid file URL. */ }
+}
+// Raw HTML plan links still pass through the existing artifact handler.
+DOMPurify.addHook('beforeSanitizeAttributes',node => {
+  if (node.nodeName !== 'A') return;
+  const artifact = sessionArtifactHref(node.getAttribute('href') || '');
+  if (artifact) node.setAttribute('href',artifact);
 });
-function renderMarkdown(target, source) {
-  const fragment = DOMPurify.sanitize(marked.parse(String(source || ''), {async:false,gfm:true,breaks:true}), {
+function renderMarkdown(target, source, messageId) {
+  const html = marked.parse(String(source || ''), {async:false,gfm:true,breaks:true,walkTokens(token) {
+    if (token.type !== 'link' || !messageId || !thread?.id) return;
+    const href = token.href;
+    const absolute = /^file:\/\/\/[^/]|^\/?[a-z]:[\\/]/i.test(href);
+    const relative = href && !/^(?:[a-z][\w.+-]*:|[\\/#?])/i.test(href);
+    if (absolute || relative) {
+      token.href = sessionArtifactHref(href) || '/api/messageFile?' + new URLSearchParams({id:thread.id,message:messageId,href});
+    }
+  }});
+  const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT:true, ALLOW_DATA_ATTR:false,
     ALLOWED_TAGS:['p','br','strong','em','del','pre','code','a','img','ul','ol','li','blockquote','h1','h2','h3','h4','h5','h6','hr','table','thead','tbody','th','td','tr','b','i','kbd','s','sup','sub'],
     ALLOWED_ATTR:['href','src','alt','title','class','start','align'],
@@ -550,7 +562,7 @@ function updateCard(card,m) {
     summary.firstElementChild.textContent = m.type === 'thought' ? '思考过程' : m.title || '工具调用';
     const elapsed = m.elapsed == null ? '' : typeof m.elapsed === 'number' ? (m.elapsed / 1000).toFixed(1) + ' 秒' : m.elapsed;
     summary.lastElementChild.textContent = [statusLabels[m.status] || m.status,elapsed].filter(Boolean).join(' · ');
-    if (m.type === 'thought') renderMarkdown(body,m.text);
+    if (m.type === 'thought') renderMarkdown(body,m.text,m.id);
     else [m.input,m.output].forEach((value,i) => {
       const part = body.children[i].lastElementChild;
       if (changed(part,value ?? null)) renderValue(part,value);
@@ -561,7 +573,7 @@ function updateCard(card,m) {
   const [,body,media] = card.children;
   if (changed(body,[m.text,thread?.sessionId])) {
     if (m.type === 'user') body.textContent = m.text || '';
-    else renderMarkdown(body,m.text);
+    else renderMarkdown(body,m.text,m.id);
   }
   if (changed(media,[m.files,m.images,m.imageCount])) {
     media.replaceChildren(...(m.files || []).map(p => el('span','chip',p)),...(m.images || []).map(imageSource).filter(Boolean).map(preview));

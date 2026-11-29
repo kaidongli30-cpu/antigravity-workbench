@@ -7,6 +7,7 @@ import { realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Store } from './lib/store.mjs';
+import { serveMessageFile } from './lib/message-file.mjs';
 import { Chats } from './lib/chat.mjs';
 import {requireModel, defaultModel, ModelSelectionError} from './lib/model-catalog.mjs';
 import { currentModels, discover, invalidateDiscovery } from './lib/local.mjs';
@@ -227,6 +228,7 @@ const server=http.createServer(async(req,res)=>{
         return state?{...m,status:({completed:'最近调用成功',failed:'最近调用失败',in_progress:'正在调用'})[state]}:m;
       }),repos:store.repos(),threads:library.threads(),pendingApprovals:[...chats.live.values()].reduce((sum,s)=>sum+s.permissions.size,0)});
     }
+    if(req.method==='GET' && name==='api/messageFile') return await serveMessageFile(req,res,url.searchParams,store,row=>chats.workspace(row));
     if(req.method==='GET' && name==='api/artifact') {
       const row=store.thread(url.searchParams.get('id')), file=url.searchParams.get('file')||'';
       if(!/^[a-f\d-]{36}$/i.test(row.sessionId||'') || !/^[\p{L}\p{N} _.-]+\.md$/u.test(file))throw Error('无效的计划文档');
