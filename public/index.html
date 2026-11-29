@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Antigravity · 工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <div class="workbench">
+    <aside class="sidebar pane" id="sidebar" aria-label="项目与会话">
+      <header class="brand"><span class="brand-icon" data-icon="brand"></span><div><strong>Antigravity</strong><small>本地工作台</small></div><button class="icon drawer-close" data-action="close-drawer" aria-label="收起项目栏" data-icon="close"></button></header>
+      <div class="side-content">
+        <nav class="side-nav" aria-label="工作台导航">
+          <button class="open-repo" data-action="new-chat"><span data-icon="plus"></span>新聊天</button>
+          <button class="open-repo" data-action="search-chats"><span data-icon="search"></span>搜索对话</button>
+          <button class="open-repo" data-action="browse-repo"><span data-icon="folder"></span>打开项目</button>
+          <button class="open-repo" data-action="attention"><span data-icon="history"></span>任务与审批<span id="attention-count"></span></button>
+          <button class="open-repo" data-action="palette"><span data-icon="more"></span>所有操作<kbd class="end">Ctrl K</kbd></button>
+        </nav>
+        <section id="chat-history" hidden><div class="section-heading"><h2>普通聊天</h2></div><nav id="chat-list" aria-label="普通聊天历史"></nav></section>
+        <div class="section-heading"><h2>项目与会话</h2><span class="count" id="repo-count">0</span><button class="icon end" data-action="new-thread" aria-label="新建项目会话" title="新建项目会话" data-icon="plus" disabled></button><button class="icon" data-action="history" aria-label="导入 agy 原有会话" title="导入 agy 原有会话" data-icon="history" disabled></button></div>
+        <nav id="repo-tree" aria-label="项目会话树"></nav>
+      </div>
+      <footer class="system">
+        <button class="open-repo" data-action="switch-account"><span data-icon="account"></span>Google 账号</button>
+        <div class="connection"><span class="dot" id="live-dot"></span><span id="live-label">正在连接</span><span class="end mono" id="version"></span></div>
+      </footer>
+    </aside>
+    <main class="center pane">
+      <header class="topbar"><button class="icon pane-toggle" data-action="projects" aria-label="展开或收起项目栏" title="项目与会话" data-icon="panel-left"></button>
+        <span class="top-icon" data-icon="chat"></span><div class="breadcrumb"><span id="crumb-repo">工作台</span><span class="slash">/</span><strong id="crumb-thread">对话</strong></div>
+        <div class="top-actions"><button id="parent-thread" class="text-button" data-action="parent-thread" hidden>返回原对话</button><a id="native-cli" class="cli-link" href="/native.html" target="_blank" rel="noopener noreferrer"><span data-icon="terminal"></span>原生 CLI<span data-icon="external"></span></a>
+        <button id="theme-button" class="icon" data-action="theme" aria-label="选择外观" aria-haspopup="menu"></button><button class="icon pane-toggle" data-action="inspector" aria-label="展开或收起环境栏" title="环境与更改" data-icon="panel-right"></button></div>
+      </header>
+      <div class="canvas">
+        <div id="conversation" tabindex="0" aria-label="会话消息">
+          <section id="welcome"><div class="welcome-mark" data-icon="brand"></div><h1 id="welcome-title">想聊点什么？</h1><p id="welcome-sub">直接输入消息，或打开项目一起处理文件。</p><button id="welcome-action" class="secondary" data-action="welcome" hidden>重新读取</button></section>
+          <div id="messages"></div>
+          <div id="query-results"></div>
+        </div>
+        <div class="compose-area">
+          <div id="queue-banner" hidden><button class="text-button" data-action="queue-list" id="queue-summary"></button></div>
+          <div id="permissions" aria-label="待审批请求"></div>
+          <div id="plan-actions" hidden><button class="primary" data-action="confirm-plan" title="先查看要批准的计划，再确认执行"><span data-icon="terminal"></span>审阅并执行</button></div>
+          <div id="composer" class="composer">
+            <div id="suggestions" aria-label="输入建议" hidden></div>
+            <div id="annotations" aria-label="待发送批注" hidden></div>
+            <div id="attachments" class="chips" hidden></div>
+            <div class="input-line">
+              <button class="icon" data-action="attach" aria-label="添加文件或截图" title="添加文件或截图" data-icon="plus"></button>
+              <label class="sr-only" for="prompt">消息</label><textarea id="prompt" rows="1" aria-describedby="send-hint" placeholder="输入消息…" spellcheck="false" autofocus></textarea>
+              <span class="send-actions"><button type="button" class="text-button" id="queue-send" data-action="queue-send" title="等当前回复结束再发送（Ctrl+Enter）" hidden>排队</button><button class="icon stop" id="stop" data-action="stop" aria-label="停止生成" title="停止生成" data-icon="stop" hidden></button><button class="send" id="send" data-action="send" aria-label="发送消息" title="发送消息" data-icon="up" disabled></button></span>
+            </div>
+          </div>
+          <div class="compose-toolbar">
+            <span id="activity"></span>
+              <label class="setting"><span class="sr-only">模型</span><select id="model" aria-label="模型"></select></label>
+              <label class="setting"><span class="sr-only">推理力度</span><select id="effort" aria-label="推理力度"></select></label>
+              <label class="setting"><span class="sr-only">模式</span><select id="mode" aria-label="模式"><option value="plan">规划</option><option value="build">构建</option></select></label>
+              <button id="auto" class="auto" data-action="auto" aria-pressed="false" title="自动审批"><span class="switch"></span>自动</button>
+          </div>
+          <span class="sr-only" id="send-hint">Enter 发送 · Shift + Enter 换行</span>
+        </div>
+      </div>
+    </main>
+    <aside class="inspector pane" id="inspector" aria-label="环境与更改">
+      <header class="panel-head"><h2>工作区</h2><button class="icon drawer-close" data-action="close-drawer" aria-label="收起环境栏" data-icon="close"></button></header>
+      <div class="inspector-body">
+        <section class="environment"><h2>环境</h2>
+          <div class="environment-row"><span data-icon="terminal"></span>这台电脑</div>
+          <button class="environment-row" data-action="browse-repo"><span data-icon="folder"></span><span id="env-project">选择项目</span></button>
+        </section>
+        <details id="sidebar-usage" class="inspector-section" open>
+          <summary>账号额度</summary>
+          <div class="usage-toolbar"><small id="usage-status" role="status">等待读取…</small><button type="button" id="usage-refresh" class="text-button">刷新</button></div>
+          <div id="usage-groups"></div>
+        </details>
+        <details id="context-section" class="inspector-section"><summary>上下文<span class="end" id="context-status">未报告</span></summary><button class="text-button" data-action="show-context">查看本轮用量与任务</button></details>
+        <details id="services" class="inspector-section"><summary><span data-icon="plug"></span>连接器<span class="end" id="service-count">0</span></summary><ul id="service-list"></ul><button class="text-button" data-action="manage-cli">管理 CLI 工具</button><button class="text-button" data-action="mcp-options">更多服务操作</button></details>
+        <details id="git-review" class="inspector-section"><summary>文件更改<span class="end" id="change-count">0</span></summary>
+        <button class="icon" data-action="refresh-git" aria-label="刷新 Git 状态" title="刷新 Git 状态" data-icon="refresh"></button>
+      <div class="git-context"><span data-icon="branch"></span><strong id="branch" class="mono">未选择项目</strong></div>
+      <div class="git-scroll">
+        <div id="changes"></div>
+        <section id="diff-section" hidden><div class="diff-header"><span data-icon="diff"></span><h3 id="diff-title"></h3><button class="icon end" data-action="close-diff" aria-label="关闭差异" data-icon="close"></button></div>
+          <div id="diff-body" tabindex="0"></div><p class="empty-info" id="review-reason" hidden></p><div class="review-actions" id="review-actions" hidden><button class="secondary" data-action="reject">拒绝</button><button class="secondary accent" data-action="accept">接受</button></div>
+        </section>
+      </div>
+      <div class="commit-box"><div class="section-heading"><label for="commit-message">提交说明</label><button class="text-button end" data-action="suggest" title="生成提交说明">生成说明</button></div>
+        <textarea id="commit-message" rows="2" placeholder="这次改了什么？" spellcheck="false"></textarea>
+        <div class="git-actions"><button class="primary" data-action="commit"><span data-icon="commit"></span><span id="commit-label">提交</span></button><button class="secondary" data-action="push"><span data-icon="upload"></span>推送</button></div>
+      </div>
+        </details>
+      </div>
+    </aside>
+  </div>
+  <button id="drawer-shade" data-action="close-drawer" aria-label="关闭侧栏" hidden></button>
+  <div id="menu" role="menu" hidden></div>
+  <button type="button" id="annotate-selection" class="secondary" hidden>加批注</button>
+  <dialog id="dialog" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button class="icon" data-action="dismiss" aria-label="关闭窗口" data-icon="close"></button></header><div id="dialog-body"></div></dialog>
+  <div id="toast" role="status" hidden><span id="toast-text"></span><button class="icon" data-action="clear-toast" aria-label="关闭提示" data-icon="close"></button></div>
+  <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

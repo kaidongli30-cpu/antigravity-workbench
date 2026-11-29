@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>原生终端 · Antigravity 工作台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/native.css">
+  <script defer src="/vendor/xterm.js"></script>
+  <script defer src="/vendor/addon-fit.js"></script>
+  <script type="module" src="/native.js"></script>
+</head>
+<body>
+  <header>
+    <div class="heading">
+      <h1 id="title">agy 原生终端</h1>
+      <p id="scope"></p>
+    </div>
+    <div class="controls">
+      <button type="button" id="menu-open">搜索命令</button>
+      <button type="button" id="start-session">启动终端</button>
+      <button type="button" id="close-session" hidden disabled>结束会话</button>
+    </div>
+  </header>
+  <section id="selection" hidden aria-label="所选命令">
+    <div><strong id="command"></strong><p id="description"></p><p id="arguments" hidden></p></div>
+    <button type="button" id="insert" disabled>填入终端</button>
+  </section>
+  <main aria-label="原生终端"><div id="terminal"></div></main>
+  <footer><span id="status" role="status">等待启动</span><span class="model"></span></footer>
+  <dialog id="picker" aria-labelledby="picker-title">
+    <div class="controls"><h2 id="picker-title">agy 原生功能</h2><button type="button" id="menu-close">关闭</button></div>
+    <div id="menu"></div>
+  </dialog>
+</body>
+</html>

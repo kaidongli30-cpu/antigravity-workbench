@@ -1,0 +1,63 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  background: #10151c;
+  color: #e2e9f2;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+header, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: #18202a;
+  padding: 12px clamp(12px, 2.4vw, 28px);
+}
+header { border-bottom: 1px solid #34404d; }
+[hidden] { display: none !important; }
+.controls, #selection { display: flex; align-items: center; gap: .6rem; }
+.controls { flex-wrap: wrap; }
+#selection { grid-row: 2; justify-content: space-between; padding: 9px clamp(12px, 2.4vw, 28px); background: #202b38; }
+#selection strong { font-size: 14px; }
+#selection > div { min-width: 0; }
+#arguments { max-height: 18dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: #e2e9f2; }
+#picker { width: min(620px, 95vw); max-height: 82dvh; padding: 16px; color: inherit; background: #18202a; border: 1px solid #48586a; border-radius: 10px; }
+#picker::backdrop { background: #070c14aa; }
+#picker .controls { justify-content: space-between; margin-bottom: 12px; }
+#picker h2 { margin: 0; font-size: 18px; }
+#menu input { display: block; width: 100%; padding: 9px; color: inherit; background: #10151c; border: 1px solid #64778d; border-radius: 5px; font: inherit; }
+#menu .entries { display: grid; gap: 5px; padding-block: 8px; max-height: 54dvh; overflow: auto; }
+#menu .path-entry { display: grid; gap: 4px; text-align: left; }
+#menu small { color: #bcc9d5; }
+h1 { margin: 0; font-size: 18px; font-weight: 650; }
+p { margin: 5px 0 0; color: #b2bfcc; font-size: 13px; line-height: 1.55; }
+button {
+  flex: none;
+  background: #222c38;
+  color: inherit;
+  border: 1px solid #48586a;
+  border-radius: 6px;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+button:hover:enabled { background: #324053; }
+button:focus-visible { outline: 2px solid #93caff; outline-offset: 3px; }
+button:disabled { opacity: .5; cursor: default; }
+main { grid-row: 3; min-width: 0; padding: 10px 8px 6px 12px; overflow: hidden; }
+#terminal { height: 100%; }
+footer { grid-row: 4; border-top: 1px solid #34404d; padding-block: 7px; font-size: 12px; color: #bcc9d5; }
+.model { flex: none; font-family: "IBM Plex Mono", Consolas, monospace; }
+@media (max-width: 550px) {
+  header { gap: 8px; align-items: start; }
+  main { padding-inline: 4px; }
+  .model { display: none; }
+}

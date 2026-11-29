@@ -1,0 +1,261 @@
+import http from 'node:http';
+import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { watch } from 'node:fs';
+import os from 'node:os';
+import { realpath } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { Store } from './lib/store.mjs';
+import { Chats } from './lib/chat.mjs';
+import {requireModel, defaultModel, ModelSelectionError} from './lib/model-catalog.mjs';
+import { currentModels, discover, invalidateDiscovery } from './lib/local.mjs';
+import * as repo from './lib/repo.mjs';
+import { Reviews } from './lib/reviews.mjs';
+import { Attention } from './lib/attention.mjs';
+import { Schedules } from './lib/schedules.mjs';
+import { ThreadLibrary } from './lib/thread-library.mjs';
+import { ProjectTools } from './lib/project-tools.mjs';
+import { CliTools } from './lib/cli-tools.mjs';
+import { NativeTerminals } from './lib/native.mjs';
+import { AccountSwitch } from './lib/account-switch.mjs';
+import { CommandPanels } from './lib/command-panel.mjs';
+import { AccountUsage } from './lib/usage.mjs';
+import { checkMcp, withChecks } from './lib/mcp-status.mjs';
+
+const root=path.dirname(fileURLToPath(import.meta.url));
+const port=Number(process.env.WORKBENCH_PORT || 3000);
+const hosts=new Set(['localhost:'+port,'127.0.0.1:'+port]);
+const dataDir=path.resolve(process.env.WORKBENCH_DATA || path.join(root,'data'));
+const chatDir=process.env.WORKBENCH_DATA ? path.join(dataDir,'chat-workspaces') : path.join(path.dirname(root),'.antigravity-workbench-chats');
+const store=new Store(dataDir,chatDir);
+const events=new Set();
+function notify(event) {
+  const line='data: '+JSON.stringify(event)+'\n\n';
+  for (const res of events) res.write(line);
+}
+const review=new Reviews(dataDir);
+const chats=new Chats(store,notify,review);
+const library=new ThreadLibrary(store,chats,notify);
+const attention=new Attention(store,chats);
+const native=new NativeTerminals(id=>store.repo(id).path);
+const accountUsage=new AccountUsage(chatDir);
+const accountSwitch=new AccountSwitch({
+  chats, readAccount:async () => (await accountUsage.read()).account,
+  notify:event=>{invalidateDiscovery();notify(event);}, hasNative:() => native.hasActiveAgy
+});
+const schedules=new Schedules(store,chats,notify,work =>
+  accountSwitch.active ? Promise.resolve() : accountSwitch.withAgentAccess(work));
+const cliTools=new CliTools(store,chats,native,event=>{discover(true).finally(()=>notify(event)).catch(()=>{});});
+const commandPanels=new CommandPanels(cliTools,native);
+const statusCache=new Map();
+const projects=new ProjectTools(store,e=>{if(e.repoId)statusCache.delete(e.repoId);notify(e);});
+const watchers=new Map();
+function observe(id,cwd) {
+  if(watchers.has(id))return;
+  let timer;
+  const changed=()=>{
+    if(timer)return;
+    timer=setTimeout(()=>{timer=null;statusCache.delete(id);notify({kind:'repo',repoId:id});},300);
+    timer.unref();
+  };
+  try {
+    const watcher=watch(cwd,{recursive:true,persistent:false},(_,name)=>{
+      const rel=String(name || '').replaceAll('\\','/');
+      if(/^(?:node_modules|\.venv)\//.test(rel) || (/^\.git\//.test(rel) && !/^\.git\/(?:HEAD$|index$|refs\/)/.test(rel)))return;
+      if(path.resolve(cwd,rel).startsWith(dataDir+path.sep))return;
+      changed();
+    });
+    watcher.on('error',()=>{watcher.close();watchers.delete(id);changed();});
+    watchers.set(id,watcher);
+  } catch { /* The browser refresh action also works for unsupported volumes. */ }
+}
+const vendor={
+  'marked.js':'marked/lib/marked.esm.js','purify.js':'dompurify/dist/purify.es.mjs',
+  'xterm.js':'@xterm/xterm/lib/xterm.js','xterm.css':'@xterm/xterm/css/xterm.css',
+  'addon-fit.js':'@xterm/addon-fit/lib/addon-fit.js',
+};
+const staticFiles=new Set(['index.html','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js']);
+const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml'};
+for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js']) staticFiles.add(file);
+function json(res,code,data) {
+  res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));
+}
+async function body(req) {
+  if(!(req.headers['content-type']||'').toLowerCase().startsWith('application/json')) throw Error('需要 JSON 请求');
+  const chunks=[]; let length=0;
+  for await(const chunk of req) {
+    length+=chunk.length;
+    if(length>32*1024*1024) throw Error('消息太大，请缩小截图后重试');
+    chunks.push(chunk);
+  }
+  const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if(!result || typeof result!=='object'||Array.isArray(result)) throw Error('无效请求');
+  return result;
+}
+async function browse(input) {
+  if(!input) return {path:'',parent:null,entries:(await repo.disks()).map(d=>({name:d,path:d,kind:'drive'}))};
+  const entries=await repo.browse(input);
+  return {path:input,parent:path.dirname(input)===input?'':path.dirname(input),
+    entries:entries.filter(e=>['file','directory'].includes(e.type)).map(e=>({name:e.name,path:path.join(input,e.name),kind:e.type==='file'?'file':'dir'}))};
+}
+async function getStatus(repoId) {
+  const old=statusCache.get(repoId);
+  if(old && Date.now()-old.at<800) return old.value;
+  const cwd=store.repo(repoId).path;
+  observe(repoId,cwd);
+  const value=(async()=>{
+    const location=await repo.open(cwd);
+    if(!location.isRepo)return {isRepo:false,branch:null,files:[],added:0,deleted:0};
+    const data=await repo.status(cwd);
+    const markers=await review.states(cwd,data.files);
+    return {...data,isRepo:true,files:data.files.map(f=>({...f,status:f.xy,...markers.get(f.path)}))};
+  })();
+  statusCache.set(repoId,{at:Date.now(),value});
+  try {return await value;} catch(e){statusCache.delete(repoId);throw e;}
+}
+// Admit CLI work before it opens or resumes a process with the cached Google identity.
+const agentOperations=new Set(['newThread','send','configure','sessionSettings','queue','children','history','importThread',
+  'openRepo','threadLibrary','attention','commandStart','nativeCreate','cliTools','accountUsage']);
+function action(op,b) {
+  if (op === 'accountSwitch') return accountSwitch.handle(b);
+  if (agentOperations.has(op)) return accountSwitch.withAgentAccess(() => dispatch(op,b));
+  return dispatch(op,b);
+}
+async function dispatch(op,b) {
+  const cwd=()=>store.repo(b.repoId).path;
+  switch(op) {
+    case 'checkMcp': {const result=await checkMcp(b.name,(await discover(true)).mcp);notify({kind:'state'});return result;}
+    case 'browse': return browse(b.path);
+    case 'mkdir': {const child=await repo.mkdir(b.path,b.name);return {path:path.join(b.path,child.path)};}
+    case 'openRepo': {
+      const open=async()=>{
+        let item=await repo.open(b.path);
+        if(!item.isRepo && b.init) {const ready=await repo.init(item.root);item={...item,root:ready.root,isRepo:true};}
+        return {repoId:store.addRepo(item.root),file:item.file};
+      };
+      const project=b.threadId ? await chats.attachProject(b.threadId,open) : await open();
+      statusCache.delete(project.repoId);
+      notify({kind:'state'});return project;
+    }
+    case 'newThread': {
+      const models=await currentModels();
+      const {id:model}=requireModel(models,b.model ?? defaultModel(models));
+      const id=store.newThread(b.repoId,null,'新对话',model);
+      notify({kind:'state'});return {id};
+    }
+    case 'rename': {
+      store.thread(b.id);if(typeof b.title!=='string'||!b.title.trim()||b.title.length>240)throw Error('请输入 1 至 240 字的标题');
+      store.set(b.id,{title:b.title.trim()});notify({kind:'state',threadId:b.id});chats.change(b.id);return {};
+    }
+    case 'history': return {sessions:await chats.catalog(b.repoId)};
+    case 'importThread': {
+      const list=await chats.catalog(b.repoId);
+      const item=list.find(t=>(t.id||t.sessionId)===b.sessionId);
+      if(!item)throw Error('所选对话不在这个仓库的 CLI 历史中');
+      const id=store.newThread(b.repoId??null,b.sessionId,item.title||'导入的对话','');
+      if(!b.repoId && item.cwd)chats.sessions.update(id,{importDir:item.cwd});
+      try { await chats.load(id); }
+      catch (e) {
+        if (!(e instanceof ModelSelectionError)) throw e;
+        chats.message(id,'notice',e.message);
+      }
+      notify({kind:'state'});return {id};
+    }
+    case 'configure': await chats.configure(b.id,b);return {};
+    case 'children': return chats.children.action(b,chats.runtime(b.id).agent);
+    case 'attention': return attention.handle(b);
+    case 'schedules': return schedules.handle(b);
+    case 'threadLibrary': return library.handle(b);
+    case 'projectTools': {
+      if(['switchBranch','createBranch'].includes(b.operation) && [...chats.live].some(([id,s])=>(s.busy||s.native||s.settingsBusy||chats.activeChildren(id))&&store.thread(id).repoId===b.repoId))throw Error('该项目还有会话正在工作，请等它结束再切换分支');
+      return projects.handle(b);
+    }
+    case 'sessionSettings': return chats.sessionSettings(b.id,b);
+    case 'queue': return chats.queueAction(b.id,b.op,b.key);
+    case 'artifacts': return {files:await chats.sessions.artifacts(b.id)};
+    case 'send': return chats.send(b.id,b);
+    case 'stop': return chats.stop(b.id);
+    case 'permission': await chats.answer(b.id,b.requestId,b.optionId);return {};
+    case 'complete': return {paths:await repo.complete(cwd(),b.query||'')};
+    case 'status': return getStatus(b.repoId);
+    case 'diff': {const d=await repo.diff(cwd(),b.path);return {diff:d.patch,...await review.preview(cwd(),b.path,d.patch)};}
+    case 'accept': case 'reject': {
+      await review.decide(op,cwd(),b.path,b.token);statusCache.delete(b.repoId);notify({kind:'repo'});return {};
+    }
+    case 'suggest': return {message:await repo.suggestCommit(cwd(),b.paths)};
+    case 'commit': case 'push': {
+      const result=op==='push'?await repo.push(cwd()):await repo.commit(cwd(),{message:b.message,paths:b.paths});
+      statusCache.delete(b.repoId);notify({kind:'repo'});return result;
+    }
+    case 'cliTools': return cliTools.handle(b);
+    case 'commandStart': return commandPanels.start(b);
+    case 'commandRead': return commandPanels.read(b);
+    case 'commandInput': return commandPanels.input(b);
+    case 'commandClose': return commandPanels.close(b);
+    case 'accountUsage': return accountUsage.read();
+    case 'nativeCreate': return cliTools.create(b);
+    case 'nativeInput': return native.input(b) || {};
+    case 'nativeResize': return native.resize(b) || {};
+    case 'nativeClose': return native.close(b) || {};
+    default: throw Error('未知操作');
+  }
+}
+const server=http.createServer(async(req,res)=>{
+  try {
+    const host=req.headers.host?.toLowerCase();
+    if(!hosts.has(host) || (req.headers.origin && req.headers.origin!=='http://'+host) || req.headers['sec-fetch-site']==='cross-site') return json(res,403,{error:'仅接受本机工作台页面的请求'});
+    const url=new URL(req.url,'http://'+host);
+    const name=url.pathname.slice(1)||'index.html';
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    res.setHeader('Cache-Control','no-store');
+    if(req.method==='GET' && name==='api/health') return json(res,200,{app:'antigravity-workbench'});
+    if(req.method==='GET' && name==='api/events') {
+      res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'});
+      res.write(': connected\n\n');events.add(res);
+      const heartbeat=setInterval(()=>res.write(': heartbeat\n\n'),20000);
+      res.on('close',()=>{clearInterval(heartbeat);events.delete(res);});return;
+    }
+    if(req.method==='GET' && name==='api/nativeStream') return native.stream({id:url.searchParams.get('id')},res);
+    if(req.method==='GET' && name==='api/state') {
+      const info=await discover();
+      return json(res,200,{...info,mcp:withChecks(info.mcp).map(m=>{
+        const key=m.name.toLowerCase(), matches=[...chats.mcpCalls].filter(([k])=>k===key||k.startsWith('mcp_'+key+'_'));
+        const state=matches.at(-1)?.[1];
+        return state?{...m,status:({completed:'最近调用成功',failed:'最近调用失败',in_progress:'正在调用'})[state]}:m;
+      }),repos:store.repos(),threads:library.threads(),pendingApprovals:[...chats.live.values()].reduce((sum,s)=>sum+s.permissions.size,0)});
+    }
+    if(req.method==='GET' && name==='api/artifact') {
+      const row=store.thread(url.searchParams.get('id')), file=url.searchParams.get('file')||'';
+      if(!/^[a-f\d-]{36}$/i.test(row.sessionId||'') || !/^[\p{L}\p{N} _.-]+\.md$/u.test(file))throw Error('无效的计划文档');
+      const dir=path.join(os.homedir(),'.gemini','antigravity-cli','brain',row.sessionId);
+      const target=path.join(dir,file);
+      if((await realpath(target)).toLowerCase()!==target.toLowerCase()) throw Error('文档路径发生变化');
+      res.setHeader('Content-Type','text/plain; charset=utf-8');res.end(await readFile(target));return;
+    }
+    if(req.method==='GET' && name==='api/thread') return json(res,200,chats.view(url.searchParams.get('id')));
+    if(req.method==='POST' && name.startsWith('api/')) return json(res,200,await action(name.slice(4),await body(req)));
+    if(req.method==='GET') {
+      const file=staticFiles.has(name)?path.join(root,'public',name):name.startsWith('vendor/') && Object.hasOwn(vendor,name.slice(7))?path.join(root,'node_modules',vendor[name.slice(7)]):null;
+      if(file) {const buf=await readFile(file);res.writeHead(200,{'Content-Type':mime[path.extname(name)]+'; charset=utf-8'});res.end(buf);return;}
+    }
+    json(res,404,{error:'页面不存在'});
+  } catch(e) {
+    if(!res.headersSent) json(res,400,{error:e.message||String(e)});else res.end();
+  }
+});
+function openBrowser() {
+  const child=spawn('rundll32.exe',['url.dll,FileProtocolHandler','http://localhost:'+port],{windowsHide:true,detached:true,stdio:'ignore'});child.unref();
+}
+server.on('error',async e=>{
+  if(e.code==='EADDRINUSE' && process.argv.includes('--open')) {
+    const other=await fetch('http://127.0.0.1:'+port+'/api/health').then(r=>r.json()).catch(()=>({}));
+    if(other.app==='antigravity-workbench'){openBrowser();store.close();return;}
+  }
+  console.error(e.code==='EADDRINUSE'?'端口 '+port+' 已被占用。':e.message);process.exitCode=1;
+});
+server.listen(port,'127.0.0.1',()=>{schedules.start();console.log('Antigravity 工作台  http://localhost:'+port);if(process.argv.includes('--open'))openBrowser();});
+async function close(){schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events)res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
+process.on('SIGINT',close);process.on('SIGTERM',close);
