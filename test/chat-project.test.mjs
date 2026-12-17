@@ -51,7 +51,7 @@ test('attaching an ordinary chat resumes its session in the project. Failure kee
       return {sessionId:sessionId||'same-session',configOptions:[
         {id:'model',currentValue:'gemini-3.8-flash',options:[{value:'gemini-3.8-flash'}]},
         {id:'thought_level',currentValue:'low',options:[{value:'low'}]},
-        {id:'mode',currentValue:'plan',options:[{value:'plan'}]}]};}
+        {id:'mode',currentValue:'default',options:[{value:'default'},{value:'plan'}]}]};}
     async close(){this.onExit();}
   }
   const chats=new Chats(store,()=>{},{},TestAgent, sampleModels);
@@ -59,7 +59,9 @@ test('attaching an ordinary chat resumes its session in the project. Failure kee
     await chats.load(id);
     assert.equal(store.repos().length,1);
     store.saveMessage(id,{id:'m',type:'text',text:'记住前文'});
-    await assert.rejects(chats.configure(id,{mode:'build'}),/选一个项目/);
+    await chats.configure(id,{mode:'build',auto:true});
+    assert.equal(store.thread(id).mode,'build');
+    assert.equal(store.thread(id).auto,true);
     await assert.rejects(chats.attachProject(id,async()=>({repoId})),/连接失败/);
     assert.equal(store.thread(id).repoId,null);
     refuse=false;

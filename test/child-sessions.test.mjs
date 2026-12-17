@@ -210,7 +210,7 @@ test('child permission reaches the same parent Plan/Build checks and manual appr
     else process.env.AGY_BIN = savedBin;
   }
   const dir = await workspace(t), store = new Store(dir);
-  const id = store.newThread(store.addRepo(dir),'root');
+  const id = store.newThread(store.addRepo(dir),'root','子会话测试',undefined,'plan',false);
   let manual, reviewed = [], sources = [];
   const chats = new Chats(store, e => { if (e.kind==='approval') manual.resolve(); }, {
     before:async (...args)=>reviewed.push(args),

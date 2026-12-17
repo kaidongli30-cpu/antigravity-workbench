@@ -14,7 +14,7 @@ async function fixture(t) {
   const dir = await mkdtemp(path.join(process.env.REPO_TEST_TMP || os.tmpdir(), 'attention-'));
   const store = new Store(dir);
   const repoId = store.addRepo(dir);
-  const sid = randomUUID(), id = store.newThread(repoId, sid, '合成计划');
+  const sid = randomUUID(), id = store.newThread(repoId, sid, '合成计划', undefined, 'plan', false);
   const brainDir = path.join(dir,'brain'), sessionDir = path.join(brainDir,sid);
   await mkdir(sessionDir, {recursive:true});
   const sent = [], hooks = {};
@@ -107,7 +107,7 @@ test('the current planning reply can be approved without a file; superseded turn
 
 test('a locally stored proposal is dispatched on the first approval of a fresh ACP session',async t => {
   const f = await fixture(t);
-  const id = f.store.newThread(f.repoId);
+  const id = f.store.newThread(f.repoId, null, '新对话', undefined, 'plan', false);
   const text = '把提交按钮放在标题右侧，窄屏时放在下一行。';
   f.chats.message(id,'text',text);
   const plan = await f.attention.handle({op:'preview',id});
@@ -173,11 +173,11 @@ test('a file belongs to this session and a version to this thread and execution 
   await assert.rejects(f.preview('file:../walkthrough.md'),/变化/);
   f.chats.sessions.update(f.id,{directories:['synthetic-folder']});
   await assert.rejects(f.approve(first),/变化/);
-  const other = f.store.newThread(f.repoId,randomUUID(),'第二个线程');
+  const other = f.store.newThread(f.repoId,randomUUID(),'第二个线程',undefined,'plan',false);
   f.chats.message(other,'text',text);
   const updated = await f.preview();
   await assert.rejects(f.attention.handle({op:'approve',id:other,source:'reply',version:updated.version}),/变化/);
-  const otherId = randomUUID(), unsafe = f.store.newThread(f.repoId,otherId);
+  const otherId = randomUUID(), unsafe = f.store.newThread(f.repoId,otherId,'不安全',undefined,'plan',false);
   await symlink(f.sessionDir,path.join(path.dirname(f.sessionDir),otherId),'junction');
   await assert.rejects(f.attention.handle({op:'preview',id:unsafe}),/目录位置/);
   assert.deepEqual(f.sent,[]);
@@ -185,7 +185,7 @@ test('a file belongs to this session and a version to this thread and execution 
 
 test('inbox resolves requests by their owning thread and never scans inactive transcripts', async t => {
   const f = await fixture(t);
-  const other = f.store.newThread(null), idle = f.store.newThread(null);
+  const other = f.store.newThread(null,null,'待审批',undefined,'build',false), idle = f.store.newThread(null);
   f.chats.runtime(f.id).busy = true;
   f.chats.runtime(other).busy = true;
   const makeRequest = id => f.chats.permission(id,{toolCall:{kind:'read',title:'读取示例'},options:[

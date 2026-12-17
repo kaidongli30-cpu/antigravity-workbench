@@ -51,7 +51,12 @@ export function sessionCommands(ctx) {
       d.body.replaceChildren();
       for(const q of t.queued){
         const row=node('div',undefined,'command-row');
-        row.append(node('span',q.text||('附件 · '+(q.imageCount+q.fileCount))),button('移除',async()=>{try{await ctx.api('queue',{id,op:'remove',key:q.id});await draw();}catch(e){ctx.toast(e.message);}}));
+        const ops=node('div',undefined,'dialog-actions');
+        ops.append(
+          button(t.busy?'立刻引导':'立即发送',async()=>{try{await ctx.api('queue',{id,op:'sendNow',key:q.id});await draw();}catch(e){ctx.toast(e.message);}}),
+          button('移除',async()=>{try{await ctx.api('queue',{id,op:'remove',key:q.id});await draw();}catch(e){ctx.toast(e.message);}})
+        );
+        row.append(node('span',q.text||('附件 · '+(q.imageCount+q.fileCount))),ops);
         d.body.append(row);
       }
       if(!t.queued.length)d.body.append(node('p','目前没有等待发送的消息。'));

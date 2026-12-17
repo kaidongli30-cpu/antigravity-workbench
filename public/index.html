@@ -18,6 +18,7 @@
           <button class="open-repo" data-action="search-chats"><span data-icon="search"></span>搜索对话</button>
           <button class="open-repo" data-action="browse-repo"><span data-icon="folder"></span>打开项目</button>
           <button class="open-repo" data-action="attention"><span data-icon="history"></span>任务与审批<span id="attention-count"></span></button>
+          <button class="open-repo" data-action="customizations"><span data-icon="file"></span>规则与模板</button>
           <button class="open-repo" data-action="palette"><span data-icon="more"></span>所有操作<kbd class="end">Ctrl K</kbd></button>
         </nav>
         <section id="chat-history" hidden><div class="section-heading"><h2>普通聊天</h2></div><nav id="chat-list" aria-label="普通聊天历史"></nav></section>
@@ -32,7 +33,7 @@
     <main class="center pane">
       <header class="topbar"><button class="icon pane-toggle" data-action="projects" aria-label="展开或收起项目栏" title="项目与会话" data-icon="panel-left"></button>
         <span class="top-icon" data-icon="chat"></span><div class="breadcrumb"><span id="crumb-repo">工作台</span><span class="slash">/</span><strong id="crumb-thread">对话</strong></div>
-        <div class="top-actions"><button id="parent-thread" class="text-button" data-action="parent-thread" hidden>返回原对话</button><a id="native-cli" class="cli-link" href="/native.html" target="_blank" rel="noopener noreferrer"><span data-icon="terminal"></span>原生 CLI<span data-icon="external"></span></a>
+        <div class="top-actions"><button id="parent-thread" class="text-button" data-action="parent-thread" hidden>返回原对话</button><button id="terminal-toggle" class="cli-link" data-action="toggle-terminal" aria-pressed="false" title="展开或收起内置终端（Ctrl+`）"><span data-icon="terminal"></span>终端</button><a id="native-cli" class="cli-link" href="/native.html" target="_blank" rel="noopener noreferrer"><span data-icon="terminal"></span>原生 CLI<span data-icon="external"></span></a>
         <button id="theme-button" class="icon" data-action="theme" aria-label="选择外观" aria-haspopup="menu"></button><button class="icon pane-toggle" data-action="inspector" aria-label="展开或收起环境栏" title="环境与更改" data-icon="panel-right"></button></div>
       </header>
       <div class="canvas">
@@ -42,7 +43,9 @@
           <div id="query-results"></div>
         </div>
         <div class="compose-area">
-          <div id="queue-banner" hidden><button class="text-button" data-action="queue-list" id="queue-summary"></button></div>
+          <div id="live-strip" class="live-strip" hidden></div>
+          <section id="btw-card" class="btw-card" aria-label="旁问卡片" hidden></section>
+          <div id="queue-tray" class="queue-tray" hidden></div>
           <div id="permissions" aria-label="待审批请求"></div>
           <div id="plan-actions" hidden><button class="primary" data-action="confirm-plan" title="先查看要批准的计划，再确认执行"><span data-icon="terminal"></span>审阅并执行</button></div>
           <div id="composer" class="composer">
@@ -53,7 +56,7 @@
               <button class="icon" data-action="attach" aria-label="添加文件或截图" title="添加文件或截图" data-icon="plus"></button>
               <label class="sr-only" for="prompt">消息</label><textarea id="prompt" rows="1" aria-describedby="send-hint" placeholder="输入消息…" spellcheck="false" autofocus></textarea>
               <button type="button" class="icon" id="dictation" aria-pressed="false" aria-label="开始中文听写" title="开始中文听写" data-icon="mic"></button>
-              <span class="send-actions"><button type="button" class="text-button" id="queue-send" data-action="queue-send" title="等当前回复结束再发送（Ctrl+Enter）" hidden>排队</button><button class="icon stop" id="stop" data-action="stop" aria-label="停止生成" title="停止生成" data-icon="stop" hidden></button><button class="send" id="send" data-action="send" aria-label="发送消息" title="发送消息" data-icon="up" disabled></button></span>
+              <span class="send-actions"><button type="button" class="text-button" id="queue-send" data-action="queue-send" title="等当前回复彻底结束后再发（Ctrl+Enter）" hidden>排队</button><button class="icon stop" id="stop" data-action="stop" aria-label="停止生成" title="停止生成" data-icon="stop" hidden></button><button class="send" id="send" data-action="send" aria-label="发送消息" title="发送消息" data-icon="up" disabled></button></span>
             </div>
           </div>
           <div class="dictation-info"><span id="dictation-status" role="status"></span>
@@ -63,11 +66,22 @@
             <span id="activity"></span>
               <label class="setting"><span class="sr-only">模型</span><select id="model" aria-label="模型"></select></label>
               <label class="setting"><span class="sr-only">推理力度</span><select id="effort" aria-label="推理力度"></select></label>
-              <label class="setting"><span class="sr-only">模式</span><select id="mode" aria-label="模式"><option value="plan">规划</option><option value="build">构建</option></select></label>
-              <button id="auto" class="auto" data-action="auto" aria-pressed="false" title="自动审批"><span class="switch"></span>自动</button>
+              <label class="setting"><span class="sr-only">执行权限</span><select id="exec-mode" aria-label="执行权限" title="选择 AI 的操作权限"><option value="full">自由模式</option><option value="accept-edits">自动改文件</option><option value="ask">逐步审批</option><option value="plan">只读规划</option></select></label>
           </div>
           <span class="sr-only" id="send-hint">Enter 发送 · Shift + Enter 换行</span>
         </div>
+        <section id="terminal-dock" class="terminal-dock" aria-label="内置终端" hidden>
+          <div id="terminal-dock-resizer" class="terminal-resizer" title="拖动调整终端高度"></div>
+          <header class="terminal-dock-bar">
+            <span data-icon="terminal"></span>
+            <strong id="terminal-dock-status">PowerShell</strong>
+            <div class="terminal-dock-ops">
+              <button type="button" id="terminal-dock-restart" class="text-button">重启</button>
+              <button type="button" id="terminal-dock-close" class="icon" aria-label="收起内置终端" data-icon="close"></button>
+            </div>
+          </header>
+          <div id="terminal-dock-body" class="terminal-dock-body"></div>
+        </section>
       </div>
     </main>
     <aside class="inspector pane" id="inspector" aria-label="环境与更改">
@@ -83,13 +97,13 @@
           <div id="usage-groups"></div>
         </details>
         <details id="context-section" class="inspector-section"><summary>上下文<span class="end" id="context-status">未报告</span></summary><button class="text-button" data-action="show-context">查看本轮用量与任务</button></details>
-        <details id="services" class="inspector-section"><summary><span data-icon="plug"></span>连接器<span class="end" id="service-count">0</span></summary><ul id="service-list"></ul><button class="text-button" data-action="manage-cli">管理 CLI 工具</button><button class="text-button" data-action="mcp-options">更多服务操作</button></details>
+        <details id="services" class="inspector-section" open><summary><span data-icon="plug"></span>连接器<span class="end" id="service-count">0</span></summary><ul id="service-list"></ul><div class="service-actions"><button class="primary" data-action="connector-hub">连接器中心</button><button class="text-button" data-action="manage-cli">CLI 清单</button></div></details>
         <details id="git-review" class="inspector-section"><summary>文件更改<span class="end" id="change-count">0</span></summary>
         <button class="icon" data-action="refresh-git" aria-label="刷新 Git 状态" title="刷新 Git 状态" data-icon="refresh"></button>
       <div class="git-context"><span data-icon="branch"></span><strong id="branch" class="mono">未选择项目</strong></div>
       <div class="git-scroll">
         <div id="changes"></div>
-        <section id="diff-section" hidden><div class="diff-header"><span data-icon="diff"></span><h3 id="diff-title"></h3><button class="icon end" data-action="close-diff" aria-label="关闭差异" data-icon="close"></button></div>
+        <section id="diff-section" hidden><div class="diff-header"><span data-icon="diff"></span><h3 id="diff-title"></h3><button class="text-button end" id="diff-mode-toggle" data-action="toggle-diff-mode" title="切换单栏或并排对比">并排</button><button class="text-button" data-action="ask-diff-ai" title="把这段改动带入输入框让 AI 解释或审查">AI审查</button><button class="icon" data-action="close-diff" aria-label="关闭差异" data-icon="close"></button></div>
           <div id="diff-body" tabindex="0"></div><p class="empty-info" id="review-reason" hidden></p><div class="review-actions" id="review-actions" hidden><button class="secondary" data-action="reject">拒绝</button><button class="secondary accent" data-action="accept">接受</button></div>
         </section>
       </div>
@@ -107,6 +121,7 @@
   <dialog id="dialog" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button class="icon" data-action="dismiss" aria-label="关闭窗口" data-icon="close"></button></header><div id="dialog-body"></div></dialog>
   <div id="toast" role="status" hidden><span id="toast-text"></span><button class="icon" data-action="clear-toast" aria-label="关闭提示" data-icon="close"></button></div>
   <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+  <input type="file" id="attachment-input" accept=".pdf,application/pdf,audio/*,.txt,.md,.json,.js,.mjs,.ts,.tsx,.jsx,.py,.css,.html,.xml,.yml,.yaml,.csv,.log,.sql,.sh,.ps1,.toml" multiple hidden>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

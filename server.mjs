@@ -22,7 +22,11 @@ import { NativeTerminals } from './lib/native.mjs';
 import { AccountSwitch } from './lib/account-switch.mjs';
 import { CommandPanels } from './lib/command-panel.mjs';
 import { AccountUsage } from './lib/usage.mjs';
-import { checkMcp, withChecks } from './lib/mcp-status.mjs';
+import { checkMcp, clearMcpCheck, withChecks } from './lib/mcp-status.mjs';
+import { Connectors } from './lib/connectors.mjs';
+import { Checkpoints } from './lib/checkpoints.mjs';
+import { runShellCommand } from './lib/shell-cmd.mjs';
+import { Customizations } from './lib/customizations.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.WORKBENCH_PORT || 3000);
@@ -37,6 +41,9 @@ function notify(event) {
 }
 const review=new Reviews(dataDir);
 const chats=new Chats(store,notify,review);
+const checkpoints=new Checkpoints(store,dataDir);
+chats.checkpoints=checkpoints;
+const customizations=new Customizations(store);
 const library=new ThreadLibrary(store,chats,notify);
 const attention=new Attention(store,chats);
 const native=new NativeTerminals(id=>store.repo(id).path);
@@ -48,6 +55,9 @@ const accountSwitch=new AccountSwitch({
 const schedules=new Schedules(store,chats,notify,work =>
   accountSwitch.active ? Promise.resolve() : accountSwitch.withAgentAccess(work));
 const cliTools=new CliTools(store,chats,native,event=>{discover(true).finally(()=>notify(event)).catch(()=>{});});
+const connectors=new Connectors({
+  onChanged:()=>{clearMcpCheck();invalidateDiscovery();discover(true).finally(()=>notify({kind:'state'})).catch(()=>{});}
+});
 const commandPanels=new CommandPanels(cliTools,native);
 const statusCache=new Map();
 const projects=new ProjectTools(store,e=>{if(e.repoId)statusCache.delete(e.repoId);notify(e);});
@@ -78,7 +88,7 @@ const vendor={
 };
 const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js']);
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml'};
-for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js']) staticFiles.add(file);
+for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js']) staticFiles.add(file);
 function json(res,code,data) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));
 }
@@ -127,6 +137,20 @@ async function dispatch(op,b) {
   const cwd=()=>store.repo(b.repoId).path;
   switch(op) {
     case 'checkMcp': {const result=await checkMcp(b.name,(await discover(true)).mcp);notify({kind:'state'});return result;}
+    case 'connectors': return connectors.handle(b);
+    case 'customizations': return customizations.handle(b);
+    case 'reconnect': return chats.reconnect(b.id);
+    case 'checkpointPreview': return checkpoints.preview(b.id,b.messageId);
+    case 'checkpointRewind': return checkpoints.rewind(b.id,b.messageId,{restoreFiles:b.restoreFiles===true,chats});
+    case 'runShell': {
+      const row=store.thread(b.id);
+      const item=await runShellCommand(b.command,chats.workspace(row));
+      if(row.title==='新对话') {store.set(row.id,{title:('!'+item.command).slice(0,45)});chats.change(row.id,'state');}
+      store.saveMessage(row.id,item);
+      chats.change(row.id);
+      if(row.repoId) {statusCache.delete(row.repoId);notify({kind:'repo',repoId:row.repoId});}
+      return item;
+    }
     case 'browse': return browse(b.path);
     case 'mkdir': {const child=await repo.mkdir(b.path,b.name);return {path:path.join(b.path,child.path)};}
     case 'openRepo': {
@@ -142,7 +166,9 @@ async function dispatch(op,b) {
     case 'newThread': {
       const models=await currentModels();
       const {id:model}=requireModel(models,b.model ?? defaultModel(models));
-      const id=store.newThread(b.repoId,null,'新对话',model);
+      const mode=['plan','build','accept-edits'].includes(b.mode)?b.mode:'build';
+      const auto=typeof b.auto==='boolean'?b.auto:mode==='build';
+      const id=store.newThread(b.repoId,null,'新对话',model,mode,auto);
       notify({kind:'state'});return {id};
     }
     case 'rename': {
@@ -173,7 +199,7 @@ async function dispatch(op,b) {
       return projects.handle(b);
     }
     case 'sessionSettings': return chats.sessionSettings(b.id,b);
-    case 'queue': return chats.queueAction(b.id,b.op,b.key);
+    case 'queue': return chats.queueAction(b.id,b.op,b.key,b);
     case 'artifacts': return {files:await chats.sessions.artifacts(b.id)};
     case 'send': return chats.send(b.id,b);
     case 'stop': return chats.stop(b.id);

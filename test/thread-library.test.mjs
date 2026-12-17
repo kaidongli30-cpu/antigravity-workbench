@@ -205,7 +205,7 @@ for (const operation of ['fork','editResend','regenerate']) test(operation + ' o
       else if (method === 'session/new') send({id,result:{sessionId:'fresh-native-id',configOptions:[
         {id:'model',currentValue:'gemini-3.8-flash',options:[{value:'gemini-3.8-flash'}]},
         {id:'thought_level',currentValue:'low',options:[{value:'low'}]},
-        {id:'mode',currentValue:'plan',options:[{value:'plan'}]}]}});
+        {id:'mode',currentValue:'default',options:[{value:'default'},{value:'plan'}]}]}});
       else if (method === 'session/prompt') {
         send({method:'session/update',params:{sessionId:params.sessionId,update:{sessionUpdate:'agent_message_chunk',
           content:{type:'text',text:JSON.stringify(params)}}}});
@@ -319,7 +319,7 @@ test('edit and regenerate branch before the exact user turn, restore available a
     assert.deepEqual(branch.draft,{text:question.text,files:['notes.txt'],images:[image]});
     assert.deepEqual(branch.omitted,{files:1,images:2});
     const row = store.thread(branch.id);
-    assert.deepEqual([row.model,row.mode,row.auto,row.sessionId],['gemini-3.8-flash-high','plan',false,null]);
+    assert.deepEqual([row.model,row.mode,row.auto,row.sessionId],['gemini-3.8-flash-high','build',true,null]);
     assert.deepEqual(store.messages(branch.id).map(m=>m.text),original.slice(0,3).map(m=>m.text));
   }
   const regular = await lib.handle({operation:'fork',id,messageId:'reply'});

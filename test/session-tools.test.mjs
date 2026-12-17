@@ -20,7 +20,7 @@ async function fixture(t){
       return {sessionId:id||'original',configOptions:[
         {id:'model',currentValue:'gemini-3.8-flash',options:[{value:'gemini-3.8-flash'}]},
         {id:'thought_level',currentValue:'low',options:[{value:'low'}]},
-        {id:'mode',currentValue:'plan',options:[{value:'plan'}]}]};
+        {id:'mode',currentValue:'default',options:[{value:'default'},{value:'plan'}]}]};
     }
     async prompt(blocks){log.push(blocks[0].text);return new Promise(resolve=>pending.push(resolve));}
     cancel(){pending.shift()?.({stopReason:'cancelled'});}
