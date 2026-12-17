@@ -940,6 +940,11 @@ function updateCard(card,m) {
     if (m.imageCount && !m.images?.length) media.append(el('span','chip','已附 ' + m.imageCount + ' 张截图'));
   }
 }
+function isSilentProgressTool(m) {
+  if (m.type !== 'tool' || m.status === 'failed') return false;
+  const hay = `${m.name || ''} ${m.title || ''} ${m.input?.toolName || ''}`.toLowerCase();
+  return hay.includes('workbench_post_update');
+}
 function renderMessages(messages) {
   const list = $('messages'), scroll = $('conversation');
   const wasAtEnd = !list.childElementCount || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 65;
@@ -947,6 +952,7 @@ function renderMessages(messages) {
   const entries = [];
   for (let index = 0; index < messages.length; index++) {
     const m = messages[index];
+    if (isSilentProgressTool(m)) continue;
     if (m.type === 'thought' || m.type === 'tool') {
       const prev = entries.at(-1);
       if (prev?.kind === 'group') prev.items.push({ m, index });

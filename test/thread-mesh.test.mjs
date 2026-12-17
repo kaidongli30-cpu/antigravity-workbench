@@ -128,4 +128,9 @@ test('nested child spawn, auto-callback to parent on completion, and cross-threa
   const enriched = mesh.enrichThreads(store.threads());
   assert.equal(enriched.find(x => x.id === child.threadId).parentThreadId, mainId);
   assert.equal(enriched.find(x => x.id === child.threadId).role, '执行员');
+
+  // 6. postUpdate posts a visible progress text message into the active thread
+  const upd = await mesh.handleBridge('postUpdate', { message: '正在验证进度播报' }, mainId);
+  assert.equal(upd.ok, true);
+  assert.ok(store.messages(mainId).some(m => m.id === upd.messageId && m.type === 'text' && m.progress === true && m.text === '正在验证进度播报'));
 });
