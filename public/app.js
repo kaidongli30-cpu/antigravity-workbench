@@ -475,30 +475,13 @@ function updateControls() {
 }
 function renderLiveStrip() {
   const strip = $('live-strip');
-  const ctxInfo = thread?.details?.context;
   const plan = thread?.details?.plan || [];
   const childrenRunning = !!thread?.childrenRunning;
-  const hasCtx = ctxInfo?.size > 0 && Number.isFinite(ctxInfo.used);
-  const show = Boolean(thread && (hasCtx || plan.length || childrenRunning));
+  const show = Boolean(thread && (plan.length || childrenRunning));
   strip.hidden = !show;
   if (!show) { strip.replaceChildren(); strip.signature = ''; return; }
-  if (!changed(strip, [threadId, !!thread?.busy, ctxInfo, plan, childrenRunning])) return;
+  if (!changed(strip, [threadId, plan, childrenRunning])) return;
   const nodes = [];
-  if (hasCtx) {
-    const pct = Math.min(100, Math.round(100 * ctxInfo.used / ctxInfo.size));
-    const pill = el('div', 'live-pill' + (pct >= 85 ? ' danger' : pct >= 70 ? ' warn' : ''));
-    const bar = el('span', 'ctx-bar');
-    const fill = el('i'); fill.style.width = pct + '%'; bar.append(fill);
-    pill.append(el('span', '', '上下文 ' + pct + '%'), bar);
-    pill.title = `${ctxInfo.used.toLocaleString()} / ${ctxInfo.size.toLocaleString()} 词元`;
-    if (!thread?.busy && thread?.commands?.some(c => c.name === 'compact')) {
-      pill.append(btn('压缩', 'text-button', async () => {
-        await api('send', { id: threadId, text: '/compact' });
-        await loadThread();
-      }));
-    }
-    nodes.push(pill);
-  }
   if (plan.length) {
     const doneCount = plan.filter(x => x.status === 'completed').length;
     const det = el('details', 'live-plan');
@@ -789,8 +772,20 @@ function renderMessages(messages) {
 function renderConversation() {
   const messages = thread?.messages || [];
   const context = thread?.details?.context;
-  $('context-status').textContent = context?.size > 0 && Number.isFinite(context.used)
-    ? Math.round(100 * context.used / context.size) + '%' : '未报告';
+  const hasCtx = context?.size > 0 && Number.isFinite(context.used);
+  const pct = hasCtx ? Math.min(100, Math.round(100 * context.used / context.size)) : null;
+  $('context-status').textContent = hasCtx ? pct + '%' : '未报告';
+  const meter = $('context-meter');
+  meter.hidden = !hasCtx;
+  if (hasCtx) {
+    meter.className = 'context-meter' + (pct >= 85 ? ' danger' : pct >= 70 ? ' warn' : '');
+    $('context-bar-fill').style.width = pct + '%';
+    $('context-tokens').textContent = `${context.used.toLocaleString()} / ${context.size.toLocaleString()} 词元`;
+  }
+  const canCompact = Boolean(thread && thread.sessionId && (thread.commands || []).some(c => c.name === 'compact'));
+  const compactBtn = $('compact-context');
+  compactBtn.hidden = !canCompact;
+  compactBtn.disabled = !canCompact || !!thread?.busy || !!thread?.native || !!thread?.settingsBusy;
   action('show-context').disabled = !thread;
   $('welcome').hidden = messages.length > 0;
   $('welcome-title').textContent = threadError ? '会话读取失败' : threadId && !thread ? '正在打开会话…' : repoId ? '想从哪里开始？' : '想聊点什么？';
@@ -1794,6 +1789,12 @@ const actions = {
   'mcp-options':()=>openConnectorHub(commandContext,'installed'),
   'manage-cli':()=>runCommand('cli-tools'),'attention':()=>runCommand('attention-inbox'),'search-chats':()=>runCommand('thread.search'),'new-chat':() => newThread(null),'new-thread':() => newThread(repoId),'confirm-plan':confirmPlan,
   'show-context':() => runCommand('session-activity'),
+  'compact-context':async () => {
+    if (!threadId || thread?.busy) return;
+    await api('send', { id: threadId, text: '/compact' });
+    toast('已发送压缩上下文指令（/compact）');
+    await loadThread();
+  },
   projects:() => togglePane('projects'), inspector:() => togglePane('inspector'), 'close-drawer':() => showDrawer(),
   theme:() => menuAt($('theme-button'),Object.entries(appearances).map(([key,label]) =>
     [label,() => { theme(key); save('theme',key); },document.documentElement.dataset.appearance === key])),

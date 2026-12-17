@@ -19,6 +19,7 @@ test('customizations read/write rules, discover skills/hooks, edit settings.json
   await mkdir(path.join(repoDir, '.agents', 'rules'), { recursive: true });
 
   await writeFile(path.join(homeDir, '.agents', 'skills', 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: A demo skill\n---\n# Demo\n');
+  await writeFile(path.join(homeDir, '.gemini', 'AGENTS.md'), '# Global Agents\n');
   await writeFile(path.join(homeDir, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify({ model: 'Gemini 4 Neon', allowNonWorkspaceAccess: true }));
   await writeFile(path.join(repoDir, '.agents', 'rules', 'style.md'), 'Use 2 spaces.');
 
@@ -28,6 +29,7 @@ test('customizations read/write rules, discover skills/hooks, edit settings.json
   t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
   const overview = await custom.handle({ op: 'overview', repoId });
+  assert.ok(overview.rules.some(r => r.id === 'global-root-agents' && r.exists));
   assert.ok(overview.rules.some(r => r.id === 'repo-rule:style.md' && r.exists));
   assert.equal(overview.skills.length, 1);
   assert.equal(overview.skills[0].name, 'demo-skill');

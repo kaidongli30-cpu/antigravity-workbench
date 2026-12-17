@@ -96,7 +96,7 @@
           <div class="usage-toolbar"><small id="usage-status" role="status">等待读取…</small><button type="button" id="usage-refresh" class="text-button">刷新</button></div>
           <div id="usage-groups"></div>
         </details>
-        <details id="context-section" class="inspector-section"><summary>上下文<span class="end" id="context-status">未报告</span></summary><button class="text-button" data-action="show-context">查看本轮用量与任务</button></details>
+        <details id="context-section" class="inspector-section"><summary>上下文<span class="end" id="context-status">未报告</span></summary><div id="context-meter" class="context-meter" hidden><span class="ctx-bar"><i id="context-bar-fill"></i></span><small id="context-tokens"></small></div><div class="context-actions"><button class="text-button" data-action="show-context">查看本轮用量与任务</button><button class="text-button" id="compact-context" data-action="compact-context" title="压缩当前对话上下文（/compact）" hidden>压缩上下文</button></div></details>
         <details id="services" class="inspector-section" open><summary><span data-icon="plug"></span>连接器<span class="end" id="service-count">0</span></summary><ul id="service-list"></ul><div class="service-actions"><button class="primary" data-action="connector-hub">连接器中心</button><button class="text-button" data-action="manage-cli">CLI 清单</button></div></details>
         <details id="git-review" class="inspector-section"><summary>文件更改<span class="end" id="change-count">0</span></summary>
         <button class="icon" data-action="refresh-git" aria-label="刷新 Git 状态" title="刷新 Git 状态" data-icon="refresh"></button>
