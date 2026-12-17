@@ -101,8 +101,12 @@ export async function jumpToMessage(ctx, hit) {
     }
     function locate() {
       if (ctx.get().threadId !== hit.threadId) return finish();
-      const card = [...list.children].find(node => node.dataset.key === key || node.dataset.messageId === hit.messageId);
+      const candidates = [...list.children, ...(typeof list.querySelectorAll === 'function' ? list.querySelectorAll('.message') : [])];
+      const card = candidates.find(node => node.dataset?.key === key || node.dataset?.messageId === hit.messageId);
       if (!card) return;
+      for (let parent = card.parentElement; parent && parent !== list; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
       for (const details of card.querySelectorAll('details')) details.open = true;
       card.tabIndex = -1;
       card.focus({preventScroll:true});

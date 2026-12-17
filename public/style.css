@@ -272,18 +272,26 @@ details>summary { cursor: pointer }
 .code-bar button { font: inherit; padding: 3px 6px; color: var(--accent-ink) }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6 }
 .code-wrap pre { padding: 10px; overflow-x: auto; white-space: pre; overflow-wrap: normal }
-.message:has(>.trace) { margin-bottom: 8px }
+.message:has(>.trace) { margin-bottom: 10px }
+.trace-group-card { margin-bottom: 12px }
 .trace>summary,.inspector-section>summary { list-style: none }
 .trace>summary::-webkit-details-marker,.inspector-section>summary::-webkit-details-marker { display: none }
-.trace>summary { display: flex; align-items: baseline; gap: 6px; width: fit-content; max-width: 100%; padding: 3px 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere }
+.trace>summary { display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; padding: 3px 0; font-size: 13px; color: var(--muted); }
+.trace-group>summary { font-size: 13px; color: var(--faint); padding: 4px 2px; border-radius: 6px; }
+.trace-group>summary:hover { color: var(--ink) }
+.trace-group.is-running>summary { color: var(--accent-ink) }
 .trace>summary:hover { color: var(--ink) }
-.trace>summary strong { font-weight: 450; min-width: 0 }
-.trace>summary::after,.inspector-section>summary:not(:has([data-icon="chevron"]))::after { content: ''; flex: none; width: 5px; height: 5px; align-self: center; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg) }
+.trace>summary strong { font-weight: 450; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace>summary::after,.inspector-section>summary:not(:has([data-icon="chevron"]))::after { content: ''; flex: none; width: 5px; height: 5px; align-self: center; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg); opacity: .75 }
 .trace[open]>summary::after,.inspector-section[open]>summary:not(:has([data-icon="chevron"]))::after { transform: rotate(45deg) }
+.trace-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: trace-breathe 1.3s ease-in-out infinite }
+@keyframes trace-breathe { 0%,100% { opacity: .35; transform: scale(.85) } 50% { opacity: 1; transform: scale(1.1) } }
 .trace-body { margin: 5px 0 10px 1px; padding: 2px 0 2px 13px; border-inline-start: 1px solid var(--line); color: var(--muted); font-size: 13px }
+.trace-group-body { display: grid; gap: 2px; margin: 4px 0 8px 4px; padding: 4px 0 4px 12px; border-inline-start: 1.5px solid var(--divider); }
+.trace-group-body > .message { margin: 0; font-size: 13px }
 .trace-body details+details { margin-top: 4px }
 .trace-body pre { max-height: 360px; overflow: auto; background: var(--code); padding: 8px; border-radius: 5px }
-.trace-meta { font-size: 12px; color: var(--faint) }
+.trace-meta { font-size: 12px; color: var(--faint); white-space: nowrap; flex: none }
 .trace-meta:empty { display: none }
 .notice { padding-left: 10px; border-left: 2px solid var(--accent); color: var(--muted); white-space: pre-wrap; font-size: 13px }
 .compose-area { flex-shrink: 0; padding-block: 6px max(6px,env(safe-area-inset-bottom)); width: min(calc(var(--reading-width) + 24px),calc(100% - 2 * var(--gutter))) }

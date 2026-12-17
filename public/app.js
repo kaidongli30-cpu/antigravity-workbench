@@ -715,6 +715,92 @@ function makeCard(m,index) {
   return card;
 }
 const statusLabels = {pending:'等待中',in_progress:'进行中',running:'进行中',completed:'已完成',done:'已完成',failed:'失败',cancelled:'已取消'};
+function classifyTool(m) {
+  const name = String(m.name || '').toLowerCase();
+  const kind = String(m.kind || '').toLowerCase();
+  const title = String(m.title || '').toLowerCase();
+  if (name === 'run_command' || kind === 'execute' || /^(?:run_command|bash|shell)\b/.test(title)) return 'command';
+  if (/(?:read_file|view_file|list_dir|find_by_name|read_resource)/.test(name) || kind === 'read') return 'read';
+  if (/(?:grep|search|find)/.test(name) || kind === 'search') return 'search';
+  if (/(?:edit_file|write_file|replace_file|multi_replace)/.test(name) || kind === 'edit') return 'edit';
+  return 'other';
+}
+function shortToolLabel(m) {
+  const raw = String(m.title || m.name || '工具调用').replace(/\s+/g, ' ').trim();
+  return raw.length > 56 ? raw.slice(0, 56) + '…' : raw;
+}
+function summarizeTraceGroup(items, activeGroup) {
+  const counts = { read: 0, search: 0, edit: 0, command: 0, other: 0, thought: 0 };
+  let runningItem = null;
+  let totalMs = 0;
+  for (const { m } of items) {
+    if (m.type === 'thought') {
+      counts.thought++;
+      continue;
+    }
+    counts[classifyTool(m)]++;
+    if (typeof m.elapsed === 'number' && Number.isFinite(m.elapsed)) totalMs += m.elapsed;
+    if (['pending', 'in_progress', 'running'].includes(m.status)) runningItem = m;
+  }
+  const parts = [];
+  if (counts.command) parts.push(`运行了 ${counts.command} 条命令`);
+  if (counts.read) parts.push(`读取了 ${counts.read} 个文件`);
+  if (counts.search) parts.push(`搜索了 ${counts.search} 次`);
+  if (counts.edit) parts.push(`修改了 ${counts.edit} 个文件`);
+  if (counts.other) parts.push(`调用了 ${counts.other} 个工具`);
+  const summaryText = parts.length ? parts.join('，') : '思考过程';
+  if (runningItem) {
+    return {
+      running: true,
+      label: '正在处理 · ' + shortToolLabel(runningItem),
+      meta: parts.length ? parts.join(' · ') : '执行中…',
+    };
+  }
+  if (activeGroup) {
+    return {
+      running: true,
+      label: parts.length ? summaryText + ' · 思考中…' : '正在思考…',
+      meta: totalMs > 0 ? (totalMs / 1000).toFixed(1) + ' 秒' : '',
+    };
+  }
+  return {
+    running: false,
+    label: summaryText,
+    meta: totalMs > 0 ? (totalMs / 1000).toFixed(1) + ' 秒' : (counts.thought > 1 && !parts.length ? `${counts.thought} 段` : ''),
+  };
+}
+function makeTraceGroupCard() {
+  const card = el('article', 'message trace-group-card');
+  card.dataset.role = 'trace-group';
+  const details = el('details', 'trace trace-group');
+  const summary = el('summary');
+  summary.append(el('span', 'trace-pulse'), el('strong', 'trace-label'), el('span', 'trace-meta'));
+  const body = el('div', 'trace-body trace-group-body');
+  details.append(summary, body);
+  card.append(details);
+  return card;
+}
+function updateTraceGroupCard(card, items, activeGroup) {
+  const details = card.firstElementChild;
+  const [summary, body] = details.children;
+  const info = summarizeTraceGroup(items, activeGroup);
+  details.classList.toggle('is-running', info.running);
+  summary.children[0].hidden = !info.running;
+  summary.children[1].textContent = info.label;
+  summary.children[1].title = info.label;
+  summary.children[2].textContent = info.meta;
+  const existing = new Map([...body.children].map(c => [c.dataset.key, c]));
+  items.forEach(({ m, index }, pos) => {
+    const key = m.type + ':' + (m.id ?? index);
+    const child = existing.get(key) || makeCard(m, index);
+    if (m.id != null) child.dataset.messageId = m.id;
+    child.dataset.key = key;
+    existing.delete(key);
+    updateCard(child, m);
+    if (body.children[pos] !== child) body.insertBefore(child, body.children[pos] || null);
+  });
+  for (const child of existing.values()) child.remove();
+}
 function updateCard(card,m) {
   if (!changed(card,[m,thread?.sessionId])) return;
   if (m.type === 'shell') {
@@ -731,7 +817,9 @@ function updateCard(card,m) {
   }
   if (m.type === 'thought' || m.type === 'tool') {
     const details = card.firstElementChild, [summary,body] = details.children;
-    summary.firstElementChild.textContent = m.type === 'thought' ? '思考过程' : m.title || '工具调用';
+    const fullTitle = m.type === 'thought' ? '思考过程' : m.title || '工具调用';
+    summary.firstElementChild.textContent = fullTitle;
+    summary.firstElementChild.title = fullTitle;
     const elapsed = m.elapsed == null ? '' : typeof m.elapsed === 'number' ? (m.elapsed / 1000).toFixed(1) + ' 秒' : m.elapsed;
     summary.lastElementChild.textContent = [statusLabels[m.status] || m.status,elapsed].filter(Boolean).join(' · ');
     if (m.type === 'thought') renderMarkdown(body,m.text,m.id);
@@ -759,12 +847,34 @@ function renderMessages(messages) {
   const list = $('messages'), scroll = $('conversation');
   const wasAtEnd = !list.childElementCount || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 65;
   const existing = new Map([...list.children].map(c => [c.dataset.key,c]));
-  messages.forEach((m,index) => {
-    const key = m.type + ':' + (m.id ?? index);
-    const card = existing.get(key) || makeCard(m,index);
-    if(m.id!=null)card.dataset.messageId=m.id;card.dataset.key = key; existing.delete(key);
-    updateCard(card,m);
-    if (list.children[index] !== card) list.insertBefore(card,list.children[index] || null);
+  const entries = [];
+  for (let index = 0; index < messages.length; index++) {
+    const m = messages[index];
+    if (m.type === 'thought' || m.type === 'tool') {
+      const prev = entries.at(-1);
+      if (prev?.kind === 'group') prev.items.push({ m, index });
+      else entries.push({ kind: 'group', key: 'group:' + (m.id ?? index), items: [{ m, index }] });
+    } else {
+      entries.push({ kind: 'single', key: m.type + ':' + (m.id ?? index), m, index });
+    }
+  }
+  entries.forEach((entry, pos) => {
+    const isLast = pos === entries.length - 1;
+    let card;
+    if (entry.kind === 'group') {
+      card = existing.get(entry.key) || makeTraceGroupCard();
+      card.dataset.key = entry.key;
+      existing.delete(entry.key);
+      updateTraceGroupCard(card, entry.items, Boolean(thread?.busy && isLast));
+    } else {
+      const { m, index } = entry;
+      card = existing.get(entry.key) || makeCard(m, index);
+      if (m.id != null) card.dataset.messageId = m.id;
+      card.dataset.key = entry.key;
+      existing.delete(entry.key);
+      updateCard(card, m);
+    }
+    if (list.children[pos] !== card) list.insertBefore(card, list.children[pos] || null);
   });
   for (const card of existing.values()) card.remove();
   if (wasAtEnd) scroll.scrollTop = scroll.scrollHeight;
