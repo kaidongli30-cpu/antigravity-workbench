@@ -167,6 +167,12 @@ svg.glyph { width: 17px; height: 17px; display: block; flex: 0 0 auto }
 .thread-select>.glyph { display: none }
 .ellip,.repo-select span,.thread-select span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .repo-select svg,.thread-select svg { color: var(--faint); width: 15px }
+.nested-children { margin-inline-start: 14px; padding-inline-start: 6px; border-inline-start: 1.5px solid var(--divider); display: grid; gap: 1px }
+.thread-row.nested .thread-select { font-size: 12px; padding-block: 4px }
+.thread-busy-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: trace-breathe 1.3s ease-in-out infinite }
+.thread-role-tag { font-size: 10px; padding: 0 4px; border-radius: 4px; background: var(--hover); color: var(--faint); flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cross-thread-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 1px 6px; margin-bottom: 4px; margin-inline-end: 6px; border-radius: 5px; background: var(--card); border: 1px solid var(--accent); color: var(--accent-ink) }
+.cross-thread-badge:hover { background: var(--tint) }
 .tree-toggle { width: 18px; height: 26px }
 .tree-toggle svg { width: 13px; transition: transform .12s }
 .tree-toggle[aria-expanded="true"] svg { transform: rotate(90deg) }

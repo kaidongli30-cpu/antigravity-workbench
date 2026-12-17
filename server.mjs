@@ -6,6 +6,7 @@ import os from 'node:os';
 import { realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './lib/store.mjs';
 import { serveMessageFile } from './lib/message-file.mjs';
 import { Chats } from './lib/chat.mjs';
@@ -27,6 +28,7 @@ import { Connectors } from './lib/connectors.mjs';
 import { Checkpoints } from './lib/checkpoints.mjs';
 import { runShellCommand } from './lib/shell-cmd.mjs';
 import { Customizations } from './lib/customizations.mjs';
+import { ThreadMesh } from './lib/thread-mesh.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.WORKBENCH_PORT || 3000);
@@ -41,6 +43,21 @@ function notify(event) {
 }
 const review=new Reviews(dataDir);
 const chats=new Chats(store,notify,review);
+const bridgeToken=randomBytes(24).toString('hex');
+const bridgeTokenBuf=Buffer.from(bridgeToken,'utf8');
+const bridgeScript=path.join(root,'lib','workbench-mcp.mjs');
+const mesh=new ThreadMesh(store,chats,notify,currentModels);
+chats.mesh=mesh;
+chats.mcpServersForThread=threadId=>[{
+  name:'workbench',
+  command:process.execPath,
+  args:[bridgeScript],
+  env:[
+    {name:'WORKBENCH_BRIDGE_URL',value:`http://127.0.0.1:${port}/api/bridge`},
+    {name:'WORKBENCH_BRIDGE_TOKEN',value:bridgeToken},
+    {name:'WORKBENCH_THREAD_ID',value:threadId},
+  ],
+}];
 const checkpoints=new Checkpoints(store,dataDir);
 chats.checkpoints=checkpoints;
 const customizations=new Customizations(store);
@@ -88,7 +105,7 @@ const vendor={
 };
 const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js']);
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml'};
-for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js']) staticFiles.add(file);
+for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js','thread-mesh.js']) staticFiles.add(file);
 function json(res,code,data) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));
 }
@@ -127,7 +144,7 @@ async function getStatus(repoId) {
 }
 // Admit CLI work before it opens or resumes a process with the cached Google identity.
 const agentOperations=new Set(['newThread','send','configure','sessionSettings','queue','children','history','importThread',
-  'openRepo','threadLibrary','attention','commandStart','nativeCreate','cliTools','accountUsage']);
+  'openRepo','threadLibrary','attention','commandStart','nativeCreate','cliTools','accountUsage','mesh']);
 function action(op,b) {
   if (op === 'accountSwitch') return accountSwitch.handle(b);
   if (agentOperations.has(op)) return accountSwitch.withAgentAccess(() => dispatch(op,b));
@@ -139,6 +156,7 @@ async function dispatch(op,b) {
     case 'checkMcp': {const result=await checkMcp(b.name,(await discover(true)).mcp);notify({kind:'state'});return result;}
     case 'connectors': return connectors.handle(b);
     case 'customizations': return customizations.handle(b);
+    case 'mesh': return mesh.handleBridge(b.op,b.payload ?? b,b.threadId ?? b.senderThreadId ?? null);
     case 'reconnect': return chats.reconnect(b.id);
     case 'checkpointPreview': return checkpoints.preview(b.id,b.messageId);
     case 'checkpointRewind': return checkpoints.rewind(b.id,b.messageId,{restoreFiles:b.restoreFiles===true,chats});
@@ -231,9 +249,16 @@ async function dispatch(op,b) {
 const server=http.createServer(async(req,res)=>{
   try {
     const host=req.headers.host?.toLowerCase();
-    if(!hosts.has(host) || (req.headers.origin && req.headers.origin!=='http://'+host) || req.headers['sec-fetch-site']==='cross-site') return json(res,403,{error:'仅接受本机工作台页面的请求'});
-    const url=new URL(req.url,'http://'+host);
+    const url=new URL(req.url,'http://'+(host||'127.0.0.1:'+port));
     const name=url.pathname.slice(1)||'index.html';
+    if(req.method==='POST' && name==='api/bridge') {
+      const supplied=String(req.headers['x-workbench-bridge-token']||'');
+      const ok=supplied.length===bridgeTokenBuf.length && timingSafeEqual(Buffer.from(supplied,'utf8'),bridgeTokenBuf);
+      if(!hosts.has(host) || !ok) return json(res,403,{error:'无效的桥接令牌'});
+      const b=await body(req);
+      return json(res,200,await accountSwitch.withAgentAccess(()=>mesh.handleBridge(b.op,b.payload,b.threadId)));
+    }
+    if(!hosts.has(host) || (req.headers.origin && req.headers.origin!=='http://'+host) || req.headers['sec-fetch-site']==='cross-site') return json(res,403,{error:'仅接受本机工作台页面的请求'});
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
@@ -252,7 +277,7 @@ const server=http.createServer(async(req,res)=>{
         const key=m.name.toLowerCase(), matches=[...chats.mcpCalls].filter(([k])=>k===key||k.startsWith('mcp_'+key+'_'));
         const state=matches.at(-1)?.[1];
         return state?{...m,status:({completed:'最近调用成功',failed:'最近调用失败',in_progress:'正在调用'})[state]}:m;
-      }),repos:store.repos(),threads:library.threads(),pendingApprovals:[...chats.live.values()].reduce((sum,s)=>sum+s.permissions.size,0)});
+      }),repos:store.repos(),threads:mesh.enrichThreads(library.threads()),pendingApprovals:[...chats.live.values()].reduce((sum,s)=>sum+s.permissions.size,0)});
     }
     if(req.method==='GET' && name==='api/messageFile') return await serveMessageFile(req,res,url.searchParams,store,row=>chats.workspace(row));
     if(req.method==='GET' && name==='api/artifact') {

@@ -2,6 +2,7 @@ import { cliCommands, nativeFeatures } from '/cli-tools.js';
 import { openConnectorHub, connectorCommands } from '/connectors.js';
 import { createTerminalDock } from '/terminal-dock.js';
 import { openCustomizationsHub, customizationCommands } from '/customizations.js';
+import { openSpawnChildDialog, openCrossSendDialog, meshCommands, shortModelTag } from '/thread-mesh.js';
 import { showQuery, clearQueries, watchSidebarUsage } from '/query-results.js';
 import { showCommandPanel } from '/command-panel.js';
 import { showAccountSwitch } from '/account-switch.js';
@@ -314,10 +315,68 @@ async function loadGit() {
   renderGit();
   if (diffPath) await loadDiff(diffPath);
 }
+function parentThreadOf(id = threadId) {
+  if (!id) return null;
+  const fromState = state.threads.find(t => t.id === id)?.parentThreadId;
+  const pid = thread?.id === id ? (thread?.mesh?.parentThreadId || fromState) : fromState;
+  if (pid) {
+    const parent = state.threads.find(t => t.id === pid);
+    if (parent) return { threadId: parent.id, repoId: parent.repoId, title: parent.title };
+  }
+  try { return JSON.parse(sessionStorage.getItem('agy.ui.parent.' + id) || 'null'); } catch { return null; }
+}
+function renderThreadTree(items) {
+  const byId = new Map(items.map(t => [t.id, t]));
+  const childrenMap = new Map();
+  const roots = [];
+  for (const t of items) {
+    if (t.parentThreadId && byId.has(t.parentThreadId)) {
+      if (!childrenMap.has(t.parentThreadId)) childrenMap.set(t.parentThreadId, []);
+      childrenMap.get(t.parentThreadId).push(t);
+    } else {
+      roots.push(t);
+    }
+  }
+  const nodes = [];
+  const walk = (t, depth) => {
+    const kids = childrenMap.get(t.id) || [];
+    nodes.push(threadRow(t, depth, kids.length));
+    if (kids.length && !folded.has('thread:' + t.id)) {
+      const box = el('div', 'nested-children');
+      for (const child of kids) {
+        const sub = [];
+        const addSub = (node, d) => {
+          const grand = childrenMap.get(node.id) || [];
+          sub.push(threadRow(node, d, grand.length));
+          if (grand.length && !folded.has('thread:' + node.id)) {
+            const inner = el('div', 'nested-children');
+            for (const g of grand) {
+              const gnodes = [];
+              const collect = (x, dd) => {
+                gnodes.push(threadRow(x, dd, (childrenMap.get(x.id) || []).length));
+                if (!folded.has('thread:' + x.id)) for (const c of (childrenMap.get(x.id) || [])) collect(c, dd + 1);
+              };
+              collect(g, d + 1);
+              inner.append(...gnodes);
+            }
+            sub.push(inner);
+          }
+        };
+        addSub(child, depth + 1);
+        box.append(...sub);
+      }
+      nodes.push(box);
+    }
+  };
+  for (const root of roots) walk(root, 0);
+  return nodes;
+}
 function renderNavigation() {
   $('repo-count').textContent = state.repos.length;
   $('crumb-repo').textContent = repo()?.name || (repoId ? '项目' : '普通聊天');
-  $('parent-thread').hidden=!threadId||!sessionStorage.getItem('agy.ui.parent.'+threadId);
+  const parentLink = parentThreadOf(threadId);
+  $('parent-thread').hidden = !parentLink;
+  if (parentLink) $('parent-thread').textContent = '← ' + (parentLink.title ? parentLink.title.slice(0, 14) : '返回原对话');
   $('crumb-repo').title = repo()?.path || '';
   $('env-project').textContent = repo()?.name || '选择项目';
   $('env-project').parentElement.title = repo()?.path || '打开本地文件夹';
@@ -328,7 +387,7 @@ function renderNavigation() {
   if (!changed(tree, [state.repos,state.threads,repoId,threadId,[...folded]])) return;
   const ordinary = threadsOf(null);
   $('chat-history').hidden = !ordinary.length;
-  $('chat-list').replaceChildren(...ordinary.map(threadRow));
+  $('chat-list').replaceChildren(...renderThreadTree(ordinary));
   const groups = state.repos.map(r => {
     const group = el('section','repo-group'), row = el('div','repo-row' + (r.id === repoId ? ' selected' : ''));
     const expanded = !folded.has(r.id);
@@ -347,7 +406,7 @@ function renderNavigation() {
     row.oncontextmenu = e => { e.preventDefault(); repoMenu(r,[e.clientX,e.clientY]); };
     if (!expanded) return group;
     const list = el('div','thread-list');
-    list.append(...threadsOf(r.id).map(threadRow));
+    list.append(...renderThreadTree(threadsOf(r.id)));
     if (!list.childElementCount) list.append(btn('新建会话','tree-hint',() => newThread(r.id),'plus'));
     group.append(list); return group;
   });
@@ -355,11 +414,28 @@ function renderNavigation() {
   tree.replaceChildren(...groups);
 }
 let lastPick = {id:'',time:0};
-function threadRow(t) {
-  const item = el('div','thread-row' + (t.id === threadId ? ' active' : ''));
+function threadRow(t, depth = 0, childCount = 0) {
+  const item = el('div','thread-row' + (t.id === threadId ? ' active' : '') + (depth ? ' nested' : ''));
+  if (childCount) {
+    const key = 'thread:' + t.id;
+    const expanded = !folded.has(key);
+    const toggle = btn(expanded ? '收起子会话' : '展开子会话', 'icon', () => {
+      if (folded.has(key)) folded.delete(key); else folded.add(key);
+      renderNavigation();
+    }, 'chevron');
+    toggle.classList.add('tree-toggle');
+    toggle.ariaExpanded = String(expanded);
+    item.append(toggle);
+  }
   const pick = btn(t.title || '新对话','thread-select',() => select(t.repoId,t.id),'chat');
   if (t.id === threadId) pick.setAttribute('aria-current','page');
   if (t.pinned) pick.prepend(el('span','pin-mark','★ '));
+  if (t.busy) pick.append(el('span','thread-busy-dot',''));
+  if (depth) {
+    const tagText = t.role || shortModelTag(t.model, state.models);
+    if (tagText) pick.append(el('small','thread-role-tag',tagText));
+  }
+  pick.title = [t.title || '新对话', t.role, t.model, t.busy ? '运行中' : ''].filter(Boolean).join(' · ');
   pick.onclick = () => {
     const now = performance.now();
     if (lastPick.id === t.id && now - lastPick.time < 400 && !dialog.open) rename(t);
@@ -378,7 +454,12 @@ function repoMenu(r, anchor) {
 }
 function threadMenu(t,anchor) {
   const commands=threadCommands(commandContext,{threadId:t.id});
-  menuAt(anchor,[['重命名会话',()=>rename(t)],...commands.filter(c=>['thread.pin','thread.unpin','thread.archive','thread.restore','thread.fork','thread.exportMarkdown'].includes(c.id)&&c.enabled()).map(c=>[c.label,c.run])]);
+  menuAt(anchor,[
+    ['新建嵌套子会话',()=>openSpawnChildDialog(commandContext,t.id)],
+    ['发消息给其他对话',()=>openCrossSendDialog(commandContext,t.id)],
+    ['重命名会话',()=>rename(t)],
+    ...commands.filter(c=>['thread.pin','thread.unpin','thread.archive','thread.restore','thread.fork','thread.exportMarkdown'].includes(c.id)&&c.enabled()).map(c=>[c.label,c.run])
+  ]);
 }
 function newThread(id) {
   select(id); $('prompt').focus();
@@ -477,10 +558,11 @@ function renderLiveStrip() {
   const strip = $('live-strip');
   const plan = thread?.details?.plan || [];
   const childrenRunning = !!thread?.childrenRunning;
-  const show = Boolean(thread && (plan.length || childrenRunning));
+  const meshKids = thread?.mesh?.children || [];
+  const show = Boolean(thread && (plan.length || childrenRunning || meshKids.length));
   strip.hidden = !show;
   if (!show) { strip.replaceChildren(); strip.signature = ''; return; }
-  if (!changed(strip, [threadId, plan, childrenRunning])) return;
+  if (!changed(strip, [threadId, plan, childrenRunning, meshKids])) return;
   const nodes = [];
   if (plan.length) {
     const doneCount = plan.filter(x => x.status === 'completed').length;
@@ -494,8 +576,14 @@ function renderLiveStrip() {
     det.append(ol);
     nodes.push(det);
   }
+  for (const kid of meshKids) {
+    const tag = kid.role || shortModelTag(kid.model, state.models);
+    const pill = btn(`↳ ${kid.title}${tag ? ' · ' + tag : ''}${kid.busy ? '（运行中）' : ''}`, 'live-pill' + (kid.busy ? ' accent' : ''), () => select(kid.repoId, kid.id));
+    if (kid.busy) pill.prepend(el('span', 'thread-busy-dot'));
+    nodes.push(pill);
+  }
   if (childrenRunning) {
-    nodes.push(btn('子会话运行中 · 查看', 'live-pill accent', () => runCommand('session.children')));
+    nodes.push(btn('ACP 子代理运行中 · 查看', 'live-pill accent', () => runCommand('session.children')));
   }
   strip.replaceChildren(...nodes);
 }
@@ -831,10 +919,19 @@ function updateCard(card,m) {
   }
   if (m.type === 'notice') { card.firstElementChild.textContent = m.text; return; }
   const [,body,media] = card.children;
-  if (changed(body,[m.text,m.steered,thread?.sessionId])) {
+  if (changed(body,[m.text,m.steered,m.fromThread,thread?.sessionId])) {
     if (m.type === 'user') {
       body.textContent = m.text || '';
       if (m.steered) body.prepend(el('span','steer-badge','引导'));
+      if (m.fromThread?.id) {
+        const rel = { parent: '来自父对话', child: '来自子会话', peer: '来自对话' }[m.fromThread.relation] || '来自对话';
+        const link = btn(`${rel} · ${m.fromThread.title || m.fromThread.id}`, 'cross-thread-badge', () => {
+          const target = state.threads.find(t => t.id === m.fromThread.id);
+          if (target) select(target.repoId, target.id);
+          else toast('找不到来源对话');
+        });
+        body.prepend(link);
+      }
     }
     else renderMarkdown(body,m.text,m.id);
   }
@@ -1868,7 +1965,7 @@ function allCommands() {
     {id:'toggle-terminal',label:'展开/收起内置终端',group:'工作台',shortcut:'Ctrl+`',run:()=>terminalDock.toggle()},
     {id:'open-project',label:'打开项目或选择文件',group:'工作台',run:()=>browseDialog('repo',repo()?.path)},
     {id:'import-chat',label:'导入原生对话历史',group:'对话',run:()=>historyDialog(repoId)},
-    ...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
+    ...meshCommands(commandContext),...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
   ];
 }
 function openPalette() {palette(commandContext,allCommands());}
@@ -1885,7 +1982,9 @@ document.addEventListener('keydown',e=>{
 });
 const actions = {
   'switch-account':()=>openFeature('account'),
-  'parent-thread':()=>{const p=JSON.parse(sessionStorage.getItem('agy.ui.parent.'+threadId)||'null');if(p)select(p.repoId,p.threadId);},
+  'parent-thread':()=>{const p=parentThreadOf(threadId);if(p)select(p.repoId,p.threadId);},
+  'spawn-child':()=>openSpawnChildDialog(commandContext),
+  'cross-send':()=>openCrossSendDialog(commandContext),
   palette:openPalette,'queue-list':()=>runCommand('session-queue'),'queue-send':()=>sendMessage('queue'),
   'browse-repo':() => browseDialog('repo',repo()?.path), history:() => historyDialog(repoId),
   'toggle-terminal':()=>terminalDock.toggle(),
@@ -1913,6 +2012,8 @@ const actions = {
     ['添加本地文件路径',() => browseDialog(repoId ? 'attach' : 'files',repo()?.path)],
     ['添加截图',() => { imageTarget = draft(); $('image-input').click(); }],
     ['添加 PDF / 音频 / 文本文件',() => { imageTarget = draft(); $('attachment-input').click(); }],
+    ['新建嵌套子会话（可指定模型）',() => openSpawnChildDialog(commandContext)],
+    ['发消息给其他对话',() => openCrossSendDialog(commandContext)],
     ['插入提示词模板',() => openCustomizationsHub(commandContext,'snippets')],
     ['@ 引用项目文件',() => repoId ? shortcut('@') : browseDialog('files')],['/ 选择命令',() => shortcut('/')],
   ]),
