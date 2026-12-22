@@ -15,7 +15,7 @@ export function remoteSummaryText(summary) {
   if (!summary?.enabled) return '已关闭 · 仅本机可访问';
   const devs = summary.deviceCount ? ` · ${summary.deviceCount} 台手机在线` : '';
   if (summary.tunnelEnabled) {
-    if (summary.tunnelState === 'connected') return '公网 + 局域网就绪' + devs;
+    if (summary.tunnelState === 'connected') return (summary.customHostname || '公网 + 局域网就绪') + devs;
     if (summary.tunnelState === 'starting') return '正在建立公网隧道…' + devs;
     if (summary.tunnelState === 'error') return '公网隧道异常（局域网可用）' + devs;
   }
@@ -113,7 +113,9 @@ export async function openRemoteControlModal(ctx) {
       }
     });
     const optLabel = el('span', '', data.cloudflaredAvailable
-      ? '同时开启公网加密隧道（出门 4G/5G 也能连 · Cloudflare 免费临时通道）'
+      ? (data.customHostname
+        ? `同时开启专属固定公网隧道（https://${data.customHostname} · 校园网与 4G/5G 均可直连）`
+        : '同时开启公网加密隧道（出门 4G/5G 也能连 · Cloudflare 免费临时通道）')
       : '未检测到 cloudflared（当前仅支持家里同 Wi-Fi 局域网直连）');
     optRow.append(tunnelCheck, optLabel);
     intro.append(optRow);
@@ -152,8 +154,10 @@ export async function openRemoteControlModal(ctx) {
           }
           const side = el('div', 'remote-qr-info');
           side.append(
-            el('strong', '', '手机相机直接扫码，一键进入工作台'),
-            el('p', 'connector-desc', '出门在外用 4G/5G 也能直接连这台电脑（若校园/公司 Wi-Fi 拦截了临时域名，切到手机流量或改用「局域网扫码」即可）。关闭开关后地址即刻作废。'),
+            el('strong', '', data.tunnelMode === 'named' ? '专属固定域名 · 手机相机扫码直连' : '手机相机直接扫码，一键进入工作台'),
+            el('p', 'connector-desc', data.tunnelMode === 'named'
+              ? '校园网、家里 Wi-Fi 和出门 4G/5G 均可直接访问，添加到手机主屏幕后长期固定可用；关闭远程开关后隧道立即停机。'
+              : '出门在外用 4G/5G 也能直接连这台电脑（若校园/公司 Wi-Fi 拦截了临时域名，切到手机流量或改用「局域网扫码」即可）。关闭开关后地址即刻作废。'),
             el('code', 'remote-url mono', data.tunnelUrl)
           );
           const ops = el('div', 'remote-inline-ops');

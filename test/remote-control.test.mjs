@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { RemoteControl, parseDeviceLabel, parseCookies } from '../lib/remote-control.mjs';
 
 function fakeReq({ host = 'localhost:3000', ip = '127.0.0.1', headers = {} } = {}) {
@@ -149,4 +152,48 @@ test('5 wrong short-code attempts rotate pairing code automatically', async () =
 test('parseDeviceLabel and parseCookies helpers', () => {
   assert.equal(parseDeviceLabel('MicroMessenger iPhone'), 'iPhone · 微信浏览器');
   assert.deepEqual(parseCookies('foo=bar; agy_remote=abc123; x=1=2'), { foo: 'bar', agy_remote: 'abc123', x: '1=2' });
+});
+
+test('named cloudflare tunnel config generates ingress yaml and exposes fixed custom hostname', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'workbench-named-tunnel-'));
+  try {
+    const credPath = path.join(dir, 'cred.json');
+    writeFileSync(credPath, '{"AccountTag":"t","TunnelID":"tid","TunnelSecret":"s"}', 'utf8');
+    writeFileSync(path.join(dir, 'remote-tunnel.json'), JSON.stringify({
+      provider: 'named-cloudflare',
+      hostname: 'agy.example.com',
+      tunnel: 'tid-123',
+      credentialsFile: credPath,
+    }), 'utf8');
+
+    const fake = makeFakeSpawn('');
+    const spawnWithReg = (bin, args, opts) => {
+      const child = fake.fn(bin, args, opts);
+      queueMicrotask(() => child.stderr.emit('data', Buffer.from('INF Registered tunnel connection connIndex=0\n')));
+      return child;
+    };
+    const rc = new RemoteControl({
+      port: 3096,
+      dataDir: dir,
+      spawn: spawnWithReg,
+      findBin: () => 'cloudflared.exe',
+      getLan: () => [],
+      registerDelayMs: 5,
+    });
+    await rc.enable({ tunnel: true });
+    await new Promise(r => setTimeout(r, 20));
+    const st = await rc.status();
+    assert.equal(st.tunnelMode, 'named');
+    assert.equal(st.customHostname, 'agy.example.com');
+    assert.equal(st.tunnelState, 'connected');
+    assert.equal(st.tunnelUrl, 'https://agy.example.com');
+    assert.equal(rc.isTunnelHost('agy.example.com'), true);
+    assert.equal(rc.isAllowedHost('agy.example.com'), true);
+    const yml = readFileSync(path.join(dir, 'cloudflared-workbench.yml'), 'utf8');
+    assert.match(yml, /hostname: "agy\.example\.com"/);
+    assert.match(yml, /service: "http:\/\/127\.0\.0\.1:3096"/);
+    await rc.disable();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

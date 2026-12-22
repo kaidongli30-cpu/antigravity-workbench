@@ -49,7 +49,7 @@ function pruneRemoteStreams() {
     }
   }
 }
-const remote=new RemoteControl({ port, onChanged:()=>{ pruneRemoteStreams(); notify({kind:'remote'}); } });
+const remote=new RemoteControl({ port, dataDir, onChanged:()=>{ pruneRemoteStreams(); notify({kind:'remote'}); } });
 const review=new Reviews(dataDir);
 const chats=new Chats(store,notify,review);
 const bridgeToken=randomBytes(24).toString('hex');
@@ -279,8 +279,8 @@ const server=http.createServer(async(req,res)=>{
     const pairMeta=()=>({
       userAgent:req.headers['user-agent']||'',
       ip:String(req.headers['cf-connecting-ip']||req.headers['x-forwarded-for']||req.socket?.remoteAddress||'').split(',')[0].trim(),
-      via:(remote.hasProxyHeaders(req) || (host && host.endsWith('.trycloudflare.com'))) ? 'tunnel' : 'lan',
-      secure:remote.hasProxyHeaders(req) || req.headers['x-forwarded-proto']==='https' || Boolean(host && host.endsWith('.trycloudflare.com')),
+      via:(remote.hasProxyHeaders(req) || remote.isTunnelHost(host)) ? 'tunnel' : 'lan',
+      secure:remote.hasProxyHeaders(req) || req.headers['x-forwarded-proto']==='https' || remote.isTunnelHost(host),
     });
     if(remote.enabled) {
       if(req.method==='GET' && name==='pair') {
