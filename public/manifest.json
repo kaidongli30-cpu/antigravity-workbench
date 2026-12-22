@@ -1,0 +1,17 @@
+{
+  "name": "Antigravity · 凛祢工作台",
+  "short_name": "凛祢工作台",
+  "description": "远程连接电脑上的 Antigravity 工作台，手机随时聊天、引导和查看进度。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5E9DA",
+  "theme_color": "#D45C84",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

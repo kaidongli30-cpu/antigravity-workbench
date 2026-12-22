@@ -29,18 +29,27 @@ import { Checkpoints } from './lib/checkpoints.mjs';
 import { runShellCommand } from './lib/shell-cmd.mjs';
 import { Customizations } from './lib/customizations.mjs';
 import { ThreadMesh } from './lib/thread-mesh.mjs';
+import { RemoteControl } from './lib/remote-control.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.WORKBENCH_PORT || 3000);
-const hosts=new Set(['localhost:'+port,'127.0.0.1:'+port]);
 const dataDir=path.resolve(process.env.WORKBENCH_DATA || path.join(root,'data'));
 const chatDir=process.env.WORKBENCH_DATA ? path.join(dataDir,'chat-workspaces') : path.join(path.dirname(root),'.antigravity-workbench-chats');
 const store=new Store(dataDir,chatDir);
-const events=new Set();
+const events=new Map();
 function notify(event) {
   const line='data: '+JSON.stringify(event)+'\n\n';
-  for (const res of events) res.write(line);
+  for (const res of events.keys()) res.write(line);
 }
+function pruneRemoteStreams() {
+  for (const [res, meta] of [...events]) {
+    if (!meta.local && !remote.hasSession(meta.sessionId)) {
+      events.delete(res);
+      try { res.end(); } catch {}
+    }
+  }
+}
+const remote=new RemoteControl({ port, onChanged:()=>{ pruneRemoteStreams(); notify({kind:'remote'}); } });
 const review=new Reviews(dataDir);
 const chats=new Chats(store,notify,review);
 const bridgeToken=randomBytes(24).toString('hex');
@@ -103,9 +112,9 @@ const vendor={
   'xterm.js':'@xterm/xterm/lib/xterm.js','xterm.css':'@xterm/xterm/css/xterm.css',
   'addon-fit.js':'@xterm/addon-fit/lib/addon-fit.js',
 };
-const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js']);
-const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml'};
-for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js','thread-mesh.js']) staticFiles.add(file);
+const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js','login.html','login.js','manifest.json','icon.svg']);
+const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.json':'application/json'};
+for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js','thread-mesh.js','remote-control.js']) staticFiles.add(file);
 function json(res,code,data) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));
 }
@@ -251,29 +260,86 @@ const server=http.createServer(async(req,res)=>{
     const host=req.headers.host?.toLowerCase();
     const url=new URL(req.url,'http://'+(host||'127.0.0.1:'+port));
     const name=url.pathname.slice(1)||'index.html';
+    const isLocal=remote.isLocalOwner(req);
     if(req.method==='POST' && name==='api/bridge') {
       const supplied=String(req.headers['x-workbench-bridge-token']||'');
       const ok=supplied.length===bridgeTokenBuf.length && timingSafeEqual(Buffer.from(supplied,'utf8'),bridgeTokenBuf);
-      if(!hosts.has(host) || !ok) return json(res,403,{error:'无效的桥接令牌'});
+      if(!isLocal || !ok) return json(res,403,{error:'无效的桥接令牌'});
       const b=await body(req);
       return json(res,200,await accountSwitch.withAgentAccess(()=>mesh.handleBridge(b.op,b.payload,b.threadId)));
     }
-    if(!hosts.has(host) || (req.headers.origin && req.headers.origin!=='http://'+host) || req.headers['sec-fetch-site']==='cross-site') return json(res,403,{error:'仅接受本机工作台页面的请求'});
+    const crossNav=req.method==='GET' && ['index.html','pair','login'].includes(name);
+    if(!remote.isAllowedHost(host) || !remote.isAllowedOrigin(req.headers.origin,host) || (req.headers['sec-fetch-site']==='cross-site' && !crossNav)) {
+      return json(res,403,{error:'仅接受本机工作台或已开启远程控制页面的请求'});
+    }
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
     res.setHeader('Cache-Control','no-store');
+    const pairMeta=()=>({
+      userAgent:req.headers['user-agent']||'',
+      ip:String(req.headers['cf-connecting-ip']||req.headers['x-forwarded-for']||req.socket?.remoteAddress||'').split(',')[0].trim(),
+      via:(remote.hasProxyHeaders(req) || (host && host.endsWith('.trycloudflare.com'))) ? 'tunnel' : 'lan',
+      secure:remote.hasProxyHeaders(req) || req.headers['x-forwarded-proto']==='https' || Boolean(host && host.endsWith('.trycloudflare.com')),
+    });
+    if(remote.enabled) {
+      if(req.method==='GET' && name==='pair') {
+        try {
+          const paired=remote.pair({code:url.searchParams.get('code')||'',...pairMeta()});
+          res.writeHead(302,{'Set-Cookie':paired.cookie,'Location':'/'});res.end();return;
+        } catch(e) {
+          res.writeHead(302,{'Location':'/login?error='+encodeURIComponent(e.message||'配对失败')});res.end();return;
+        }
+      }
+      if(req.method==='POST' && name==='api/remote/pair') {
+        const b=await body(req);
+        const paired=remote.pair({code:b.code||'',...pairMeta()});
+        res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Set-Cookie':paired.cookie});
+        res.end(JSON.stringify({ok:true,device:paired.device}));return;
+      }
+      if(req.method==='GET' && name==='login') {
+        const buf=await readFile(path.join(root,'public','login.html'));
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(buf);return;
+      }
+      if(req.method==='GET' && ['login.js','style.css','manifest.json','icon.svg'].includes(name)) {
+        const buf=await readFile(path.join(root,'public',name));
+        res.writeHead(200,{'Content-Type':mime[path.extname(name)]+'; charset=utf-8'});res.end(buf);return;
+      }
+      if(req.method==='GET' && name==='theme.svg') {
+        res.setHeader('Content-Type',mime['.svg']);res.end(await readScene(url.searchParams.get('scheme')));return;
+      }
+    }
+    const auth=remote.authenticate(req);
+    if(!auth.ok) {
+      if(!remote.enabled) return json(res,403,{error:'仅接受本机工作台页面的请求'});
+      if(req.method==='GET' && !name.startsWith('api/') && (name==='index.html' || (req.headers.accept||'').includes('text/html'))) {
+        res.writeHead(302,{'Location':'/login'});res.end();return;
+      }
+      return json(res,401,{error:auth.reason||'需要配对登录',authRequired:true});
+    }
+    if(req.method==='POST' && name==='api/remote/logout') {
+      const clearCookie=remote.logout(req);
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Set-Cookie':clearCookie});
+      res.end(JSON.stringify({ok:true}));return;
+    }
+    if(name==='api/remote') {
+      if(!auth.local) return json(res,403,{error:'仅限电脑本机管理远程控制设置'});
+      if(req.method==='GET') return json(res,200,await remote.status());
+      if(req.method==='POST') return json(res,200,await remote.handle(await body(req)));
+    }
     if(req.method==='GET' && name==='api/health') return json(res,200,{app:'antigravity-workbench'});
     if(req.method==='GET' && name==='api/events') {
       res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'});
-      res.write(': connected\n\n');events.add(res);
+      res.write(': connected\n\n');
+      const meta={local:Boolean(auth.local),sessionId:auth.sessionId||null};
+      events.set(res,meta);
       const heartbeat=setInterval(()=>res.write(': heartbeat\n\n'),20000);
       res.on('close',()=>{clearInterval(heartbeat);events.delete(res);});return;
     }
     if(req.method==='GET' && name==='api/nativeStream') return native.stream({id:url.searchParams.get('id')},res);
     if(req.method==='GET' && name==='api/state') {
       const info=await discover();
-      return json(res,200,{...info,mcp:withChecks(info.mcp).map(m=>{
+      return json(res,200,{...info,isLocal:Boolean(auth.local),remote:remote.summary(),mcp:withChecks(info.mcp).map(m=>{
         const key=m.name.toLowerCase(), matches=[...chats.mcpCalls].filter(([k])=>k===key||k.startsWith('mcp_'+key+'_'));
         const state=matches.at(-1)?.[1];
         return state?{...m,status:({completed:'最近调用成功',failed:'最近调用失败',in_progress:'正在调用'})[state]}:m;
@@ -309,6 +375,7 @@ server.on('error',async e=>{
   }
   console.error(e.code==='EADDRINUSE'?'端口 '+port+' 已被占用。':e.message);process.exitCode=1;
 });
-server.listen(port,'127.0.0.1',()=>{schedules.start();console.log('Antigravity 工作台  http://localhost:'+port);if(process.argv.includes('--open'))openBrowser();});
-async function close(){schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events)res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
+const listenHost=process.env.WORKBENCH_HOST || '0.0.0.0';
+server.listen(port,listenHost,()=>{schedules.start();console.log('Antigravity 工作台  http://localhost:'+port);if(process.argv.includes('--open'))openBrowser();});
+async function close(){remote.close();schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events.keys())res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
 process.on('SIGINT',close);process.on('SIGTERM',close);

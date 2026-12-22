@@ -3,6 +3,7 @@ import { openConnectorHub, connectorCommands } from '/connectors.js';
 import { createTerminalDock } from '/terminal-dock.js';
 import { openCustomizationsHub, customizationCommands } from '/customizations.js';
 import { openSpawnChildDialog, openCrossSendDialog, meshCommands, shortModelTag } from '/thread-mesh.js';
+import { openRemoteControlModal, remoteCommands, remoteSummaryText, notifyRemoteModal } from '/remote-control.js';
 import { showQuery, clearQueries, watchSidebarUsage } from '/query-results.js';
 import { showCommandPanel } from '/command-panel.js';
 import { showAccountSwitch } from '/account-switch.js';
@@ -35,6 +36,7 @@ const icons = {
   moon: 'M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11z', sun: 'M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0m4-10v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',
   'panel-left': 'M3 4h18v16H3zM9 4v16', 'panel-right': 'M3 4h18v16H3zM15 4v16',
   stop: 'M6 6h12v12H6z', disk: 'm3 13 3-8h12l3 8v6H3zM3 13h18m-5 3h2',
+  phone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2m4 17h2',
 };
 function glyph(name) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -72,6 +74,10 @@ async function api(route, payload) {
   const response = await fetch('/api/' + route, payload === undefined ? {cache:'no-store'} :
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const data = await response.json().catch(() => { throw Error('工作台返回了无法读取的响应（' + response.status + '）'); });
+  if (response.status === 401 && data?.authRequired) {
+    location.replace('/login');
+    throw Error(data.error || '需要配对登录');
+  }
   if (!response.ok || data.error) throw Error(data.error || '请求失败（' + response.status + '）');
   return data;
 }
@@ -193,6 +199,23 @@ function select(repoKey, threadKey = '', close = true) {
   if (repoChanged && repoId) run(loadGit);
   if (threadId) run(loadThread);
 }
+function renderRemoteControl() {
+  const isLocal = state.isLocal !== false;
+  const sec = $('remote-section');
+  const clientBar = $('remote-client-bar');
+  if (sec) sec.hidden = !isLocal;
+  if (clientBar) clientBar.hidden = isLocal;
+  if (!isLocal || !sec) return;
+  const r = state.remote || {};
+  const toggle = $('remote-toggle');
+  if (toggle) {
+    toggle.classList.toggle('on', !!r.enabled);
+    toggle.setAttribute('aria-checked', String(!!r.enabled));
+    toggle.disabled = locks.has('remote-toggle');
+  }
+  const statusEl = $('remote-status');
+  if (statusEl) statusEl.textContent = remoteSummaryText(r);
+}
 function renderServices() {
   const list = $('service-list');
   const connected = state.mcp.filter(s => s.enabled !== false && /连接成功/.test(mcpChecks.get(s.name)?.text ?? s.check ?? '')).length;
@@ -270,6 +293,7 @@ async function loadState() {
   }
   $('version').textContent = state.version || '';
   $('attention-count').textContent=state.pendingApprovals?' · '+state.pendingApprovals:'';
+  renderRemoteControl();
   renderServices();
   if (!initialized) {
     if (restoreOnLoad && !composing) {
@@ -1971,7 +1995,7 @@ function allCommands() {
     {id:'toggle-terminal',label:'展开/收起内置终端',group:'工作台',shortcut:'Ctrl+`',run:()=>terminalDock.toggle()},
     {id:'open-project',label:'打开项目或选择文件',group:'工作台',run:()=>browseDialog('repo',repo()?.path)},
     {id:'import-chat',label:'导入原生对话历史',group:'对话',run:()=>historyDialog(repoId)},
-    ...meshCommands(commandContext),...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
+    ...remoteCommands(commandContext),...meshCommands(commandContext),...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
   ];
 }
 function openPalette() {palette(commandContext,allCommands());}
@@ -1987,6 +2011,18 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowUp'&&document.activeElement===$('prompt')&&thread){e.preventDefault();run(()=>runCommand('input-history'));}
 });
 const actions = {
+  'remote-modal':()=>openRemoteControlModal(commandContext),
+  'remote-toggle':()=>locked('remote-toggle',async()=>{
+    const enable = !state.remote?.enabled;
+    await api('remote', enable ? { op: 'enable', tunnel: true } : { op: 'disable' });
+    await loadState();
+    if (enable) { toast('已开启远程控制，正在准备扫码链接…'); await openRemoteControlModal(commandContext); }
+    else toast('已关闭远程控制并断开所有远程手机');
+  }),
+  'remote-logout':async()=>{
+    await api('remote/logout',{});
+    location.replace('/login');
+  },
   'switch-account':()=>openFeature('account'),
   'parent-thread':()=>{const p=parentThreadOf(threadId);if(p)select(p.repoId,p.threadId);},
   'spawn-child':()=>openSpawnChildDialog(commandContext),
@@ -2053,20 +2089,40 @@ function invalidator(read) {
 const stateChanged = invalidator(loadState), gitChanged = invalidator(loadGit), threadChanged = invalidator(loadThread);
 function synchronize() { stateChanged(); if (repoId) gitChanged(); if (threadId) threadChanged(); }
 const refreshUsageAfterTurn = watchSidebarUsage(api);
-const events = new EventSource('/api/events');
-events.onopen = () => {
-  $('live-dot').classList.add('live'); $('live-label').textContent = '实时连接'; synchronize();
-};
-events.onerror = () => { $('live-dot').classList.remove('live'); $('live-label').textContent = '等待重新连接'; };
-events.onmessage = e => {
-  let notice;
-  try { notice = JSON.parse(e.data); } catch { return; }
-  desktopNotice(notice,id=>{const t=state.threads.find(t=>t.id===id);if(t)select(t.repoId,t.id);});
-  if (notice.kind === 'finished') refreshUsageAfterTurn();
-  if (['state','approval','permissionChanged','finished'].includes(notice.kind)) stateChanged();
-  if (notice.kind === 'thread' && (!notice.threadId || notice.threadId === threadId)) threadChanged();
-  if (notice.kind === 'repo' && (!notice.repoId || notice.repoId === repoId)) gitChanged();
-};
+let events = null, eventsReconnectTimer = null;
+function connectEvents() {
+  clearTimeout(eventsReconnectTimer);
+  if (events) { try { events.close(); } catch {} }
+  const source = new EventSource('/api/events');
+  events = source;
+  source.onopen = () => {
+    $('live-dot').classList.add('live'); $('live-label').textContent = '实时连接'; synchronize();
+  };
+  source.onerror = () => {
+    $('live-dot').classList.remove('live'); $('live-label').textContent = '等待重新连接';
+    if (source.readyState === EventSource.CLOSED) {
+      clearTimeout(eventsReconnectTimer);
+      eventsReconnectTimer = setTimeout(() => { if (events === source) connectEvents(); }, 2000);
+    }
+  };
+  source.onmessage = e => {
+    let notice;
+    try { notice = JSON.parse(e.data); } catch { return; }
+    desktopNotice(notice,id=>{const t=state.threads.find(t=>t.id===id);if(t)select(t.repoId,t.id);});
+    if (notice.kind === 'finished') refreshUsageAfterTurn();
+    if (notice.kind === 'remote') { stateChanged(); notifyRemoteModal(); }
+    if (['state','approval','permissionChanged','finished'].includes(notice.kind)) stateChanged();
+    if (notice.kind === 'thread' && (!notice.threadId || notice.threadId === threadId)) threadChanged();
+    if (notice.kind === 'repo' && (!notice.repoId || notice.repoId === repoId)) gitChanged();
+  };
+}
+connectEvents();
+function resumeLiveConnection() {
+  if (!events || events.readyState !== EventSource.OPEN) connectEvents();
+  synchronize();
+}
 window.addEventListener('focus',synchronize);
+window.addEventListener('online',resumeLiveConnection);
+document.addEventListener('visibilitychange',()=>{ if (!document.hidden) resumeLiveConnection(); });
 $('prompt').value=draft().text;
 renderChips(); renderConversation(); renderGit(); run(loadState);

@@ -19,6 +19,7 @@
     "dompurify": "3.5.0",
     "marked": "18.3.0",
     "mcp-remote": "0.17.2",
-    "node-pty": "1.1.0"
+    "node-pty": "1.1.0",
+    "qrcode": "^1.5.4"
   }
 }

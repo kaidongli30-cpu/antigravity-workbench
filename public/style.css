@@ -353,6 +353,39 @@ textarea::placeholder,input::placeholder { color: var(--faint) }
 .environment-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 31px; padding: 3px 0; color: var(--ink); font-size: 13px; text-align: start }
 button.environment-row:hover { color: var(--accent-ink) }
 #env-project { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.remote-box { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--divider); display: grid; gap: 3px }
+.remote-row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.remote-open-btn { flex: 1; min-width: 0 }
+.remote-sub { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); padding-inline-start: 2px }
+.remote-sub small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.remote-client-bar { margin-top: 6px; padding: 6px 8px; border-radius: 7px; background: var(--tint); color: var(--accent-ink); display: flex; align-items: center; gap: 7px; font-size: 12px }
+.remote-switch { position: relative; width: 38px; height: 22px; border-radius: 999px; background: var(--line); flex: none; transition: background .18s ease }
+.remote-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 3px #0003; transition: transform .18s ease }
+.remote-switch.on { background: var(--accent) }
+.remote-switch.on::after { transform: translateX(16px) }
+.remote-hero { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 10px; margin-bottom: 12px }
+.remote-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px }
+.remote-hero-head strong { font-size: 14px; display: block; margin-bottom: 3px }
+.remote-opt-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink); cursor: pointer }
+.remote-qr-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px }
+.remote-qr-grid { display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
+.remote-qr-img { width: 184px; height: 184px; border-radius: 10px; border: 1px solid var(--line); background: #fff; padding: 6px; flex: none }
+.remote-qr-info { flex: 1; min-width: 210px; display: grid; gap: 8px }
+.remote-url { display: block; padding: 6px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); font-size: 12px; overflow-wrap: anywhere }
+.remote-inline-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.remote-code-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px }
+.remote-code { font-size: 24px; font-weight: 700; letter-spacing: .12em; color: var(--accent-ink) }
+.remote-device-list { display: grid; gap: 6px }
+.remote-device-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line) }
+.remote-device-row strong { display: block; font-size: 13px }
+.remote-login-page { min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: var(--paper) }
+.remote-login-card { width: min(400px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px 22px; box-shadow: var(--shadow); display: grid; gap: 14px }
+.remote-login-brand { display: flex; align-items: center; gap: 12px }
+.remote-login-brand h1 { font-size: 18px; font-weight: 650; margin: 0 }
+.remote-login-brand p { font-size: 12px; color: var(--muted); margin: 2px 0 0 }
+.remote-login-hint { font-size: 13px; color: var(--muted); line-height: 1.55 }
+.remote-login-form { display: grid; gap: 10px }
+.remote-login-input { font: 600 20px var(--mono); letter-spacing: .16em; text-align: center; padding: 12px }
 .inspector-section { border-top: 1px solid var(--divider) }
 .inspector-section>summary { display: flex; align-items: center; gap: 6px; min-height: 45px; padding-block: 8px; color: var(--ink); font-size: 13px }
 .inspector-section>summary>.end { order: 1; color: var(--faint); font-size: 12px; text-align: end }
@@ -437,7 +470,7 @@ dialog h2 { font-size: 16px }
   .user-bubble { max-width: 89% }
   .message-tools { gap: 1px 5px }
   .message-tools .text-button { min-height: 26px }
-  .compose-toolbar { gap: 2px }
+  .compose-toolbar { gap: 2px; padding-bottom: max(4px, env(safe-area-inset-bottom)) }
   .setting select { max-width: 115px; font-size: 11px }
   #activity:not(:empty) { flex-basis: 72px }
 }
