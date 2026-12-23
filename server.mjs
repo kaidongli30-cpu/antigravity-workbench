@@ -168,7 +168,10 @@ async function dispatch(op,b) {
     case 'checkMcp': {const result=await checkMcp(b.name,(await discover(true)).mcp);notify({kind:'state'});return result;}
     case 'connectors': return connectors.handle(b);
     case 'customizations': return customizations.handle(b);
-    case 'memory': return memory.handle(b);
+    case 'memory': {
+      const projectPath=b.repoId ? store.repo(b.repoId).path : null;
+      return memory.handle(b,{projectPath});
+    }
     case 'mesh': return mesh.handleBridge(b.op,b.payload ?? b,b.threadId ?? b.senderThreadId ?? null);
     case 'reconnect': return chats.reconnect(b.id);
     case 'checkpointPreview': return checkpoints.preview(b.id,b.messageId);
@@ -270,7 +273,14 @@ const server=http.createServer(async(req,res)=>{
       const ok=supplied.length===bridgeTokenBuf.length && timingSafeEqual(Buffer.from(supplied,'utf8'),bridgeTokenBuf);
       if(!isLocal || !ok) return json(res,403,{error:'无效的桥接令牌'});
       const b=await body(req);
-      const memResult=memory.handleBridge(b.op,b.payload);
+      let bridgeProjectPath=null;
+      if(b.threadId) {
+        try {
+          const tRow=store.thread(b.threadId);
+          if(tRow.repoId) bridgeProjectPath=store.repo(tRow.repoId).path;
+        } catch {}
+      }
+      const memResult=memory.handleBridge(b.op,b.payload,{projectPath:bridgeProjectPath});
       if(memResult!==null) return json(res,200,memResult);
       return json(res,200,await accountSwitch.withAgentAccess(()=>mesh.handleBridge(b.op,b.payload,b.threadId)));
     }
@@ -345,11 +355,12 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET' && name==='api/nativeStream') return native.stream({id:url.searchParams.get('id')},res);
     if(req.method==='GET' && name==='api/state') {
       const info=await discover();
-      return json(res,200,{...info,isLocal:Boolean(auth.local),remote:remote.summary(),memory:memory.summary(),mcp:withChecks(info.mcp).map(m=>{
+      const repos=store.repos();
+      return json(res,200,{...info,isLocal:Boolean(auth.local),remote:remote.summary(),memory:memory.summary(repos),mcp:withChecks(info.mcp).map(m=>{
         const key=m.name.toLowerCase(), matches=[...chats.mcpCalls].filter(([k])=>k===key||k.startsWith('mcp_'+key+'_'));
         const state=matches.at(-1)?.[1];
         return state?{...m,status:({completed:'最近调用成功',failed:'最近调用失败',in_progress:'正在调用'})[state]}:m;
-      }),repos:store.repos(),threads:mesh.enrichThreads(library.threads()),pendingApprovals:[...chats.live.values()].reduce((sum,s)=>sum+s.permissions.size,0)});
+      }),repos,threads:mesh.enrichThreads(library.threads()),pendingApprovals:[...chats.live.values()].reduce((sum,s)=>sum+s.permissions.size,0)});
     }
     if(req.method==='GET' && name==='api/messageFile') return await serveMessageFile(req,res,url.searchParams,store,row=>chats.workspace(row));
     if(req.method==='GET' && name==='api/artifact') {

@@ -197,9 +197,16 @@ function select(repoKey, threadKey = '', close = true) {
   if (threadChanged) { hideAnnotationButton(); $('messages').replaceChildren(); }
   hideSuggestions();
   if ((threadChanged || !threadKey) && $('prompt').value !== draft().text) $('prompt').value = draft().text;
-  fitPrompt(); renderChips(); renderNavigation(); renderConversation(); renderGit();
+  fitPrompt(); renderChips(); renderNavigation(); renderConversation(); renderGit(); updateMemoryBadge();
   if (repoChanged && repoId) run(loadGit);
   if (threadId) run(loadThread);
+}
+function updateMemoryBadge() {
+  const memCount = $('memory-count');
+  if (!memCount) return;
+  const globalTotal = state.memory?.total ?? 0;
+  const projInfo = repoId ? state.memory?.projects?.[repoId] : null;
+  memCount.textContent = projInfo ? `${globalTotal} · 项目 ${projInfo.total}` : String(globalTotal);
 }
 function renderRemoteControl() {
   const isLocal = state.isLocal !== false;
@@ -295,8 +302,7 @@ async function loadState() {
   }
   $('version').textContent = state.version || '';
   $('attention-count').textContent=state.pendingApprovals?' · '+state.pendingApprovals:'';
-  const memCount = $('memory-count');
-  if (memCount) memCount.textContent = String(state.memory?.total ?? 0);
+  updateMemoryBadge();
   renderRemoteControl();
   renderServices();
   if (!initialized) {
@@ -2015,7 +2021,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowUp'&&document.activeElement===$('prompt')&&thread){e.preventDefault();run(()=>runCommand('input-history'));}
 });
 const actions = {
-  'memory-hub':()=>openMemoryHub(commandContext,'all'),
+  'memory-hub':()=>openMemoryHub(commandContext),
   'remote-modal':()=>openRemoteControlModal(commandContext),
   'remote-toggle':()=>locked('remote-toggle',async()=>{
     const enable = !state.remote?.enabled;
