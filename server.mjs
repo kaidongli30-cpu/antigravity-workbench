@@ -30,6 +30,7 @@ import { runShellCommand } from './lib/shell-cmd.mjs';
 import { Customizations } from './lib/customizations.mjs';
 import { ThreadMesh } from './lib/thread-mesh.mjs';
 import { RemoteControl } from './lib/remote-control.mjs';
+import { MemoryBank } from './lib/memory.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.WORKBENCH_PORT || 3000);
@@ -69,6 +70,8 @@ chats.mcpServersForThread=threadId=>[{
 }];
 const checkpoints=new Checkpoints(store,dataDir);
 chats.checkpoints=checkpoints;
+const memory=new MemoryBank({ onChanged:()=>notify({kind:'memory'}) });
+chats.memory=memory;
 const customizations=new Customizations(store);
 const library=new ThreadLibrary(store,chats,notify);
 const attention=new Attention(store,chats);
@@ -114,7 +117,7 @@ const vendor={
 };
 const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js','login.html','login.js','manifest.json','icon.svg']);
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.json':'application/json'};
-for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js','thread-mesh.js','remote-control.js']) staticFiles.add(file);
+for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js','thread-mesh.js','remote-control.js','memory.js']) staticFiles.add(file);
 function json(res,code,data) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));
 }
@@ -165,6 +168,7 @@ async function dispatch(op,b) {
     case 'checkMcp': {const result=await checkMcp(b.name,(await discover(true)).mcp);notify({kind:'state'});return result;}
     case 'connectors': return connectors.handle(b);
     case 'customizations': return customizations.handle(b);
+    case 'memory': return memory.handle(b);
     case 'mesh': return mesh.handleBridge(b.op,b.payload ?? b,b.threadId ?? b.senderThreadId ?? null);
     case 'reconnect': return chats.reconnect(b.id);
     case 'checkpointPreview': return checkpoints.preview(b.id,b.messageId);
@@ -266,6 +270,8 @@ const server=http.createServer(async(req,res)=>{
       const ok=supplied.length===bridgeTokenBuf.length && timingSafeEqual(Buffer.from(supplied,'utf8'),bridgeTokenBuf);
       if(!isLocal || !ok) return json(res,403,{error:'无效的桥接令牌'});
       const b=await body(req);
+      const memResult=memory.handleBridge(b.op,b.payload);
+      if(memResult!==null) return json(res,200,memResult);
       return json(res,200,await accountSwitch.withAgentAccess(()=>mesh.handleBridge(b.op,b.payload,b.threadId)));
     }
     const crossNav=req.method==='GET' && ['index.html','pair','login'].includes(name);
@@ -339,7 +345,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET' && name==='api/nativeStream') return native.stream({id:url.searchParams.get('id')},res);
     if(req.method==='GET' && name==='api/state') {
       const info=await discover();
-      return json(res,200,{...info,isLocal:Boolean(auth.local),remote:remote.summary(),mcp:withChecks(info.mcp).map(m=>{
+      return json(res,200,{...info,isLocal:Boolean(auth.local),remote:remote.summary(),memory:memory.summary(),mcp:withChecks(info.mcp).map(m=>{
         const key=m.name.toLowerCase(), matches=[...chats.mcpCalls].filter(([k])=>k===key||k.startsWith('mcp_'+key+'_'));
         const state=matches.at(-1)?.[1];
         return state?{...m,status:({completed:'最近调用成功',failed:'最近调用失败',in_progress:'正在调用'})[state]}:m;

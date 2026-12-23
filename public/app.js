@@ -4,6 +4,7 @@ import { createTerminalDock } from '/terminal-dock.js';
 import { openCustomizationsHub, customizationCommands } from '/customizations.js';
 import { openSpawnChildDialog, openCrossSendDialog, meshCommands, shortModelTag } from '/thread-mesh.js';
 import { openRemoteControlModal, remoteCommands, remoteSummaryText, notifyRemoteModal } from '/remote-control.js';
+import { openMemoryHub, memoryCommands, notifyMemoryModal } from '/memory.js';
 import { showQuery, clearQueries, watchSidebarUsage } from '/query-results.js';
 import { showCommandPanel } from '/command-panel.js';
 import { showAccountSwitch } from '/account-switch.js';
@@ -37,6 +38,7 @@ const icons = {
   'panel-left': 'M3 4h18v16H3zM9 4v16', 'panel-right': 'M3 4h18v16H3zM15 4v16',
   stop: 'M6 6h12v12H6z', disk: 'm3 13 3-8h12l3 8v6H3zM3 13h18m-5 3h2',
   phone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2m4 17h2',
+  brain: 'M9.5 4a3.5 3.5 0 0 0-3.4 2.7A3.2 3.2 0 0 0 4 9.7a3.2 3.2 0 0 0 1.2 2.5A3.3 3.3 0 0 0 4.5 14a3.5 3.5 0 0 0 3.5 3.5h.5V19a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-1.5h.5a3.5 3.5 0 0 0 3.5-3.5 3.3 3.3 0 0 0-.7-1.8A3.2 3.2 0 0 0 20 9.7a3.2 3.2 0 0 0-2.1-3A3.5 3.5 0 0 0 14.5 4 3 3 0 0 0 12 5.3 3 3 0 0 0 9.5 4M12 5.3V19',
 };
 function glyph(name) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -293,6 +295,8 @@ async function loadState() {
   }
   $('version').textContent = state.version || '';
   $('attention-count').textContent=state.pendingApprovals?' · '+state.pendingApprovals:'';
+  const memCount = $('memory-count');
+  if (memCount) memCount.textContent = String(state.memory?.total ?? 0);
   renderRemoteControl();
   renderServices();
   if (!initialized) {
@@ -1995,7 +1999,7 @@ function allCommands() {
     {id:'toggle-terminal',label:'展开/收起内置终端',group:'工作台',shortcut:'Ctrl+`',run:()=>terminalDock.toggle()},
     {id:'open-project',label:'打开项目或选择文件',group:'工作台',run:()=>browseDialog('repo',repo()?.path)},
     {id:'import-chat',label:'导入原生对话历史',group:'对话',run:()=>historyDialog(repoId)},
-    ...remoteCommands(commandContext),...meshCommands(commandContext),...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
+    ...memoryCommands(commandContext),...remoteCommands(commandContext),...meshCommands(commandContext),...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
   ];
 }
 function openPalette() {palette(commandContext,allCommands());}
@@ -2011,6 +2015,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowUp'&&document.activeElement===$('prompt')&&thread){e.preventDefault();run(()=>runCommand('input-history'));}
 });
 const actions = {
+  'memory-hub':()=>openMemoryHub(commandContext,'all'),
   'remote-modal':()=>openRemoteControlModal(commandContext),
   'remote-toggle':()=>locked('remote-toggle',async()=>{
     const enable = !state.remote?.enabled;
@@ -2111,6 +2116,7 @@ function connectEvents() {
     desktopNotice(notice,id=>{const t=state.threads.find(t=>t.id===id);if(t)select(t.repoId,t.id);});
     if (notice.kind === 'finished') refreshUsageAfterTurn();
     if (notice.kind === 'remote') { stateChanged(); notifyRemoteModal(); }
+    if (notice.kind === 'memory') { stateChanged(); notifyMemoryModal(); }
     if (['state','approval','permissionChanged','finished'].includes(notice.kind)) stateChanged();
     if (notice.kind === 'thread' && (!notice.threadId || notice.threadId === threadId)) threadChanged();
     if (notice.kind === 'repo' && (!notice.repoId || notice.repoId === repoId)) gitChanged();

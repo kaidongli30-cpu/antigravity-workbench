@@ -386,6 +386,12 @@ button.environment-row:hover { color: var(--accent-ink) }
 .remote-login-hint { font-size: 13px; color: var(--muted); line-height: 1.55 }
 .remote-login-form { display: grid; gap: 10px }
 .remote-login-input { font: 600 20px var(--mono); letter-spacing: .16em; text-align: center; padding: 12px }
+.memory-toolbar { margin-bottom: 10px }
+.memory-editor h3 { margin: 0 0 4px; font-size: 14px }
+.memory-full-content { margin-top: 6px; padding: 8px 10px; border-radius: 7px; background: var(--card); border: 1px solid var(--line); font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28vh; overflow: auto }
+.memory-import-bar { margin-bottom: 8px }
+.memory-import-list { max-height: 44vh; overflow: auto }
+.memory-import-item { cursor: pointer }
 .inspector-section { border-top: 1px solid var(--divider) }
 .inspector-section>summary { display: flex; align-items: center; gap: 6px; min-height: 45px; padding-block: 8px; color: var(--ink); font-size: 13px }
 .inspector-section>summary>.end { order: 1; color: var(--faint); font-size: 12px; text-align: end }
