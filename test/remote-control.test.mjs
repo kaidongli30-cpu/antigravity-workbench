@@ -197,3 +197,108 @@ test('named cloudflare tunnel config generates ingress yaml and exposes fixed cu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('persists enabled state and hashed 7-day sessions across workbench restart, and clears on disable', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'workbench-remote-persist-'));
+  try {
+    const fake1 = makeFakeSpawn('https://persist-one.trycloudflare.com');
+    const rc1 = new RemoteControl({
+      port: 3000,
+      dataDir: dir,
+      spawn: fake1.fn,
+      findBin: () => 'cloudflared.exe',
+      getLan: () => [{ name: 'Ethernet', address: '192.168.0.2' }],
+      registerDelayMs: 5,
+    });
+    await rc1.enable({ tunnel: true });
+    await new Promise(r => setTimeout(r, 20));
+    const paired = rc1.pair({
+      code: rc1.shortCode,
+      userAgent: 'Mozilla/5.0 (iPhone) Safari/604.1',
+      ip: '203.0.113.5',
+      secure: true,
+      via: 'tunnel',
+    });
+    assert.match(paired.cookie, /Max-Age=604800/);
+    const rawCookie = paired.cookie.split(';')[0];
+    const rawToken = rawCookie.split('=')[1];
+
+    // On-disk file must NOT contain raw cookie token
+    const savedText = readFileSync(path.join(dir, 'remote-state.json'), 'utf8');
+    assert.equal(savedText.includes(rawToken), false);
+    assert.match(savedText, /"enabled": true/);
+
+    // Simulate workbench restart: close() stops tunnel without wiping persisted state
+    rc1.close();
+    assert.equal(fake1.spawned[0].child.killed, true);
+
+    const fake2 = makeFakeSpawn('https://persist-two.trycloudflare.com');
+    const rc2 = new RemoteControl({
+      port: 3000,
+      dataDir: dir,
+      spawn: fake2.fn,
+      findBin: () => 'cloudflared.exe',
+      getLan: () => [{ name: 'Ethernet', address: '192.168.0.2' }],
+      registerDelayMs: 5,
+    });
+    assert.equal(rc2.restore(), true);
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(rc2.enabled, true);
+    assert.equal(rc2.tunnelState, 'connected');
+
+    // Previously paired phone cookie STILL works after restart!
+    const auth = rc2.authenticate(fakeReq({
+      host: 'persist-two.trycloudflare.com',
+      ip: '127.0.0.1',
+      headers: { 'cf-connecting-ip': '203.0.113.5', cookie: rawCookie },
+    }));
+    assert.equal(auth.ok, true);
+    assert.equal(auth.local, false);
+
+    // Explicit disable persists disabled state and clears sessions
+    await rc2.disable();
+    const rc3 = new RemoteControl({ port: 3000, dataDir: dir, findBin: () => 'cloudflared.exe', getLan: () => [] });
+    assert.equal(rc3.restore(), false);
+    assert.equal(rc3.enabled, false);
+    assert.equal(rc3.authenticate(fakeReq({
+      host: 'persist-two.trycloudflare.com',
+      headers: { 'cf-connecting-ip': '203.0.113.5', cookie: rawCookie },
+    })).ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auto-reconnects when cloudflared exits unexpectedly and cancels retry on disable', async () => {
+  const fake = makeFakeSpawn('https://reconnect-test.trycloudflare.com');
+  const rc = new RemoteControl({
+    port: 3000,
+    spawn: fake.fn,
+    findBin: () => 'cloudflared.exe',
+    getLan: () => [],
+    registerDelayMs: 5,
+    reconnectDelaysMs: [20, 40],
+  });
+  await rc.enable({ tunnel: true });
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(rc.tunnelState, 'connected');
+  assert.equal(fake.spawned.length, 1);
+
+  // Simulate unexpected tunnel disconnect
+  fake.spawned[0].child.emit('close', 1);
+  assert.equal(rc.tunnelState, 'reconnecting');
+  assert.equal(rc.reconnectAttempt, 1);
+
+  // Wait for automatic reconnect to spawn second child and reconnect
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(fake.spawned.length, 2);
+  assert.equal(rc.tunnelState, 'connected');
+  assert.equal(rc.reconnectAttempt, 0);
+
+  // Simulate another drop and immediately disable -> no 3rd spawn should occur
+  fake.spawned[1].child.emit('close', 1);
+  assert.equal(rc.tunnelState, 'reconnecting');
+  await rc.disable();
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(fake.spawned.length, 2);
+});

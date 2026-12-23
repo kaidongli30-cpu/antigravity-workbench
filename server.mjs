@@ -376,6 +376,6 @@ server.on('error',async e=>{
   console.error(e.code==='EADDRINUSE'?'端口 '+port+' 已被占用。':e.message);process.exitCode=1;
 });
 const listenHost=process.env.WORKBENCH_HOST || '0.0.0.0';
-server.listen(port,listenHost,()=>{schedules.start();console.log('Antigravity 工作台  http://localhost:'+port);if(process.argv.includes('--open'))openBrowser();});
+server.listen(port,listenHost,()=>{schedules.start();remote.restore();console.log('Antigravity 工作台  http://localhost:'+port);if(process.argv.includes('--open'))openBrowser();});
 async function close(){remote.close();schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events.keys())res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
 process.on('SIGINT',close);process.on('SIGTERM',close);

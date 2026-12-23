@@ -17,6 +17,7 @@ export function remoteSummaryText(summary) {
   if (summary.tunnelEnabled) {
     if (summary.tunnelState === 'connected') return (summary.customHostname || '公网 + 局域网就绪') + devs;
     if (summary.tunnelState === 'starting') return '正在建立公网隧道…' + devs;
+    if (summary.tunnelState === 'reconnecting') return '公网隧道断线重连中…' + devs;
     if (summary.tunnelState === 'error') return '公网隧道异常（局域网可用）' + devs;
   }
   return '局域网 Wi-Fi 就绪' + devs;
@@ -86,7 +87,7 @@ export async function openRemoteControlModal(ctx) {
     info.append(
       el('strong', '', data.enabled ? '远程控制已开启' : '远程控制已关闭'),
       el('p', 'connector-desc', data.enabled
-        ? '电脑上的当前对话与子会话会实时同步到手机；关闭开关后会立刻踢出所有手机并销毁公网地址。'
+        ? '已登录手机 7 天内免重新扫码（工作台重启也会自动恢复）；隧道断线会自动重连。关闭开关后会立刻踢出所有手机并停止公网隧道。'
         : '开启后，你可以用手机扫码或输 6 位配对码连接这台电脑上的工作台，在家 Wi-Fi 或出门 4G/5G 都能随时聊天、引导和审批。')
     );
     const toggleBtn = el('button', 'remote-switch' + (data.enabled ? ' on' : ''));
@@ -136,7 +137,14 @@ export async function openRemoteControlModal(ctx) {
         if (!data.tunnelEnabled) {
           panel.append(el('p', 'empty-info', '当前未勾选「公网加密隧道」。勾选上方开关即可免费生成临时公网 HTTPS 地址。'));
         } else if (data.tunnelState === 'starting') {
-          panel.append(el('p', 'empty-info', '正在连接 Cloudflare 免费加密隧道，通常需要 2~5 秒，连上后会自动显示二维码…'));
+          panel.append(el('p', 'empty-info', '正在连接 Cloudflare 加密隧道，通常需要 2 到 5 秒，连上后会自动显示二维码…'));
+        } else if (data.tunnelState === 'reconnecting') {
+          panel.append(el('p', 'empty-info', data.tunnelError || '公网隧道已断开，正在自动重连…'));
+          const retry = el('button', 'secondary', '立即重试');
+          retry.type = 'button';
+          retry.disabled = busy;
+          retry.addEventListener('click', () => runOp({ op: 'retryTunnel' }, '正在立即重连公网隧道…'));
+          panel.append(retry);
         } else if (data.tunnelState === 'error') {
           panel.append(el('p', 'dialog-error', data.tunnelError || '公网隧道启动失败'));
           const retry = el('button', 'secondary', '重试公网隧道');
