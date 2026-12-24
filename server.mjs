@@ -32,6 +32,7 @@ import { ThreadMesh } from './lib/thread-mesh.mjs';
 import { RemoteControl } from './lib/remote-control.mjs';
 import { MemoryBank } from './lib/memory.mjs';
 import { LocalAsr } from './lib/local-asr.mjs';
+import { Notifications } from './lib/notifications.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.WORKBENCH_PORT || 3000);
@@ -39,9 +40,11 @@ const dataDir=path.resolve(process.env.WORKBENCH_DATA || path.join(root,'data'))
 const chatDir=process.env.WORKBENCH_DATA ? path.join(dataDir,'chat-workspaces') : path.join(path.dirname(root),'.antigravity-workbench-chats');
 const store=new Store(dataDir,chatDir);
 const events=new Map();
+let notifications=null;
 function notify(event) {
   const line='data: '+JSON.stringify(event)+'\n\n';
   for (const res of events.keys()) res.write(line);
+  notifications?.notifyEvent(event,{store,mesh});
 }
 function pruneRemoteStreams() {
   for (const [res, meta] of [...events]) {
@@ -74,6 +77,7 @@ chats.checkpoints=checkpoints;
 const memory=new MemoryBank({ onChanged:()=>notify({kind:'memory'}) });
 chats.memory=memory;
 const localAsr=new LocalAsr({ root, dataDir });
+notifications=new Notifications({ root, dataDir, port, onChanged:()=>notify({kind:'notifications'}) });
 const customizations=new Customizations(store);
 const library=new ThreadLibrary(store,chats,notify);
 const attention=new Attention(store,chats);
@@ -117,9 +121,9 @@ const vendor={
   'xterm.js':'@xterm/xterm/lib/xterm.js','xterm.css':'@xterm/xterm/css/xterm.css',
   'addon-fit.js':'@xterm/addon-fit/lib/addon-fit.js',
 };
-const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js','login.html','login.js','manifest.json','icon.svg']);
-const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.json':'application/json'};
-for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js','thread-mesh.js','remote-control.js','memory.js','dictation.js']) staticFiles.add(file);
+const staticFiles=new Set(['index.html','rinne-light.svg','rinne-dark.svg','app.js','style.css','native.html','native.js','native.css','workbench.js','thread-library.js','project-tools.js','cli-tools.js','attention.js','schedules.js','child-sessions.js','login.html','login.js','manifest.json','icon.svg','icon-192.png','sw.js']);
+const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.json':'application/json','.png':'image/png'};
+for (const file of ['usage.js','query-results.js','command-panel.js','account-switch.js','connectors.js','terminal-dock.js','customizations.js','thread-mesh.js','remote-control.js','memory.js','dictation.js','notifications.js']) staticFiles.add(file);
 function json(res,code,data) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));
 }
@@ -320,9 +324,12 @@ const server=http.createServer(async(req,res)=>{
         const buf=await readFile(path.join(root,'public','login.html'));
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(buf);return;
       }
-      if(req.method==='GET' && ['login.js','style.css','manifest.json','icon.svg'].includes(name)) {
+      if(req.method==='GET' && ['login.js','style.css','manifest.json','icon.svg','icon-192.png','sw.js'].includes(name)) {
         const buf=await readFile(path.join(root,'public',name));
-        res.writeHead(200,{'Content-Type':mime[path.extname(name)]+'; charset=utf-8'});res.end(buf);return;
+        const ext=path.extname(name);
+        const headers={'Content-Type':ext==='.png'?mime[ext]:mime[ext]+'; charset=utf-8'};
+        if(name==='sw.js') headers['Service-Worker-Allowed']='/';
+        res.writeHead(200,headers);res.end(buf);return;
       }
       if(req.method==='GET' && name==='theme.svg') {
         res.setHeader('Content-Type',mime['.svg']);res.end(await readScene(url.searchParams.get('scheme')));return;
@@ -340,6 +347,9 @@ const server=http.createServer(async(req,res)=>{
       const clearCookie=remote.logout(req);
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Set-Cookie':clearCookie});
       res.end(JSON.stringify({ok:true}));return;
+    }
+    if(name==='api/notifications' && req.method==='POST') {
+      return json(res,200,await notifications.handle(await body(req),{userAgent:req.headers['user-agent']||''}));
     }
     if(name==='api/remote') {
       if(!auth.local) return json(res,403,{error:'仅限电脑本机管理远程控制设置'});
@@ -359,7 +369,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET' && name==='api/state') {
       const info=await discover();
       const repos=store.repos();
-      return json(res,200,{...info,isLocal:Boolean(auth.local),remote:remote.summary(),memory:memory.summary(repos),asr:localAsr.status(),mcp:withChecks(info.mcp).map(m=>{
+      return json(res,200,{...info,isLocal:Boolean(auth.local),remote:remote.summary(),memory:memory.summary(repos),asr:localAsr.status(),notifications:notifications.summary(),mcp:withChecks(info.mcp).map(m=>{
         const key=m.name.toLowerCase(), matches=[...chats.mcpCalls].filter(([k])=>k===key||k.startsWith('mcp_'+key+'_'));
         const state=matches.at(-1)?.[1];
         return state?{...m,status:({completed:'最近调用成功',failed:'最近调用失败',in_progress:'正在调用'})[state]}:m;
@@ -378,7 +388,13 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST' && name.startsWith('api/')) return json(res,200,await action(name.slice(4),await body(req)));
     if(req.method==='GET') {
       const file=staticFiles.has(name)?path.join(root,'public',name):name.startsWith('vendor/') && Object.hasOwn(vendor,name.slice(7))?path.join(root,'node_modules',vendor[name.slice(7)]):null;
-      if(file) {const buf=await readFile(file);res.writeHead(200,{'Content-Type':mime[path.extname(name)]+'; charset=utf-8'});res.end(buf);return;}
+      if(file) {
+        const buf=await readFile(file);
+        const ext=path.extname(name);
+        const headers={'Content-Type':ext==='.png'?mime[ext]:mime[ext]+'; charset=utf-8'};
+        if(name==='sw.js') headers['Service-Worker-Allowed']='/';
+        res.writeHead(200,headers);res.end(buf);return;
+      }
     }
     json(res,404,{error:'页面不存在'});
   } catch(e) {
@@ -397,5 +413,5 @@ server.on('error',async e=>{
 });
 const listenHost=process.env.WORKBENCH_HOST || '0.0.0.0';
 server.listen(port,listenHost,()=>{schedules.start();remote.restore();console.log('Antigravity 工作台  http://localhost:'+port);if(process.argv.includes('--open'))openBrowser();});
-async function close(){localAsr.close();remote.close();schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events.keys())res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
+async function close(){notifications.close();localAsr.close();remote.close();schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events.keys())res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
 process.on('SIGINT',close);process.on('SIGTERM',close);

@@ -6,6 +6,7 @@ import { openSpawnChildDialog, openCrossSendDialog, meshCommands, shortModelTag 
 import { openRemoteControlModal, remoteCommands, remoteSummaryText, notifyRemoteModal } from '/remote-control.js';
 import { openMemoryHub, memoryCommands, notifyMemoryModal } from '/memory.js';
 import { createDictation } from '/dictation.js';
+import { registerPushWorker, openNotificationsModal, notifyCommands, notifyBadgeText, notifyModalRefresh } from '/notifications.js';
 import { showQuery, clearQueries, watchSidebarUsage } from '/query-results.js';
 import { showCommandPanel } from '/command-panel.js';
 import { showAccountSwitch } from '/account-switch.js';
@@ -39,6 +40,7 @@ const icons = {
   'panel-left': 'M3 4h18v16H3zM9 4v16', 'panel-right': 'M3 4h18v16H3zM15 4v16',
   stop: 'M6 6h12v12H6z', disk: 'm3 13 3-8h12l3 8v6H3zM3 13h18m-5 3h2',
   phone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2m4 17h2',
+  bell: 'M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9m-4.3 13a2 2 0 0 1-3.4 0',
   brain: 'M9.5 4a3.5 3.5 0 0 0-3.4 2.7A3.2 3.2 0 0 0 4 9.7a3.2 3.2 0 0 0 1.2 2.5A3.3 3.3 0 0 0 4.5 14a3.5 3.5 0 0 0 3.5 3.5h.5V19a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-1.5h.5a3.5 3.5 0 0 0 3.5-3.5 3.3 3.3 0 0 0-.7-1.8A3.2 3.2 0 0 0 20 9.7a3.2 3.2 0 0 0-2.1-3A3.5 3.5 0 0 0 14.5 4 3 3 0 0 0 12 5.3 3 3 0 0 0 9.5 4M12 5.3V19',
 };
 function glyph(name) {
@@ -204,10 +206,13 @@ function select(repoKey, threadKey = '', close = true) {
 }
 function updateMemoryBadge() {
   const memCount = $('memory-count');
-  if (!memCount) return;
-  const globalTotal = state.memory?.total ?? 0;
-  const projInfo = repoId ? state.memory?.projects?.[repoId] : null;
-  memCount.textContent = projInfo ? `${globalTotal} · 项目 ${projInfo.total}` : String(globalTotal);
+  if (memCount) {
+    const globalTotal = state.memory?.total ?? 0;
+    const projInfo = repoId ? state.memory?.projects?.[repoId] : null;
+    memCount.textContent = projInfo ? `${globalTotal} · 项目 ${projInfo.total}` : String(globalTotal);
+  }
+  const badge = $('notify-badge');
+  if (badge) badge.textContent = notifyBadgeText(state.notifications);
 }
 function renderRemoteControl() {
   const isLocal = state.isLocal !== false;
@@ -307,7 +312,12 @@ async function loadState() {
   renderRemoteControl();
   renderServices();
   if (!initialized) {
-    if (restoreOnLoad && !composing) {
+    const urlThreadId = new URLSearchParams(location.search).get('thread');
+    const urlThread = urlThreadId ? state.threads.find(t => t.id === urlThreadId) : null;
+    if (urlThread) {
+      select(urlThread.repoId, urlThread.id, false);
+      try { history.replaceState(null, '', '/'); } catch {}
+    } else if (restoreOnLoad && !composing) {
       const t = state.threads.find(t => t.id === restoreOnLoad.threadId && !t.archived);
       const r = state.repos.find(r => r.id === restoreOnLoad.repoId);
       select(t ? t.repoId : r?.id || null,t?.id || '',false);
@@ -1916,7 +1926,7 @@ function allCommands() {
     {id:'toggle-terminal',label:'展开/收起内置终端',group:'工作台',shortcut:'Ctrl+`',run:()=>terminalDock.toggle()},
     {id:'open-project',label:'打开项目或选择文件',group:'工作台',run:()=>browseDialog('repo',repo()?.path)},
     {id:'import-chat',label:'导入原生对话历史',group:'对话',run:()=>historyDialog(repoId)},
-    ...memoryCommands(commandContext),...remoteCommands(commandContext),...meshCommands(commandContext),...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
+    ...notifyCommands(commandContext),...memoryCommands(commandContext),...remoteCommands(commandContext),...meshCommands(commandContext),...connectorCommands(commandContext),...customizationCommands(commandContext),...cliCommands(commandContext),...childCommands(commandContext),...attentionCommands(commandContext),...scheduleCommands(commandContext),...sessionCommands(commandContext),...threadCommands(commandContext),...projectCommands(commandContext),
   ];
 }
 function openPalette() {palette(commandContext,allCommands());}
@@ -1932,6 +1942,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowUp'&&document.activeElement===$('prompt')&&thread){e.preventDefault();run(()=>runCommand('input-history'));}
 });
 const actions = {
+  'notify-hub':()=>openNotificationsModal(commandContext),
   'memory-hub':()=>openMemoryHub(commandContext),
   'remote-modal':()=>openRemoteControlModal(commandContext),
   'remote-toggle':()=>locked('remote-toggle',async()=>{
@@ -2030,10 +2041,13 @@ function connectEvents() {
   source.onmessage = e => {
     let notice;
     try { notice = JSON.parse(e.data); } catch { return; }
-    desktopNotice(notice,id=>{const t=state.threads.find(t=>t.id===id);if(t)select(t.repoId,t.id);});
+    if (!state.isLocal || !state.notifications?.desktopEnabled) {
+      desktopNotice(notice,id=>{const t=state.threads.find(t=>t.id===id);if(t)select(t.repoId,t.id);});
+    }
     if (notice.kind === 'finished') refreshUsageAfterTurn();
     if (notice.kind === 'remote') { stateChanged(); notifyRemoteModal(); }
     if (notice.kind === 'memory') { stateChanged(); notifyMemoryModal(); }
+    if (notice.kind === 'notifications') { stateChanged(); notifyModalRefresh(); }
     if (['state','approval','permissionChanged','finished'].includes(notice.kind)) stateChanged();
     if (notice.kind === 'thread' && (!notice.threadId || notice.threadId === threadId)) threadChanged();
     if (notice.kind === 'repo' && (!notice.repoId || notice.repoId === repoId)) gitChanged();
@@ -2044,6 +2058,10 @@ function resumeLiveConnection() {
   if (!events || events.readyState !== EventSource.OPEN) connectEvents();
   synchronize();
 }
+registerPushWorker(id => {
+  const target = state.threads.find(t => t.id === id);
+  if (target) select(target.repoId, target.id);
+});
 window.addEventListener('focus',synchronize);
 window.addEventListener('online',resumeLiveConnection);
 document.addEventListener('visibilitychange',()=>{ if (!document.hidden) resumeLiveConnection(); });
