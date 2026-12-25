@@ -33,6 +33,7 @@ import { RemoteControl } from './lib/remote-control.mjs';
 import { MemoryBank } from './lib/memory.mjs';
 import { LocalAsr } from './lib/local-asr.mjs';
 import { Notifications } from './lib/notifications.mjs';
+import { AutoTitler } from './lib/auto-title.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.WORKBENCH_PORT || 3000);
@@ -89,6 +90,11 @@ const accountSwitch=new AccountSwitch({
 });
 const schedules=new Schedules(store,chats,notify,work =>
   accountSwitch.active ? Promise.resolve() : accountSwitch.withAgentAccess(work));
+const autoTitler=new AutoTitler({
+  store, chats, notify, models:currentModels,
+  withAccess:work => accountSwitch.active ? Promise.resolve() : accountSwitch.withAgentAccess(work),
+});
+chats.autoTitler=autoTitler;
 const cliTools=new CliTools(store,chats,native,event=>{discover(true).finally(()=>notify(event)).catch(()=>{});});
 const connectors=new Connectors({
   onChanged:()=>{clearMcpCheck();invalidateDiscovery();discover(true).finally(()=>notify({kind:'state'})).catch(()=>{});}
@@ -413,5 +419,5 @@ server.on('error',async e=>{
 });
 const listenHost=process.env.WORKBENCH_HOST || '0.0.0.0';
 server.listen(port,listenHost,()=>{schedules.start();remote.restore();console.log('Antigravity 工作台  http://localhost:'+port);if(process.argv.includes('--open'))openBrowser();});
-async function close(){notifications.close();localAsr.close();remote.close();schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events.keys())res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
+async function close(){autoTitler.close();notifications.close();localAsr.close();remote.close();schedules.close();await accountSwitch.close();chats.close();await commandPanels.dispose();await Promise.all([native.dispose(),accountUsage.close()]);for(const res of events.keys())res.end();server.closeAllConnections();server.close(()=>process.exit(0));}
 process.on('SIGINT',close);process.on('SIGTERM',close);
